@@ -17,6 +17,7 @@ create table if not exists public.players(
   lifetime_best int not null default 0,
   created_at timestamptz not null default now()
 );
+alter table public.players add column if not exists name_set boolean not null default false;
 create table if not exists public.runs(
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.players(id) on delete cascade,
@@ -88,7 +89,7 @@ $$;
 create or replace function public.ns_me() returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'name', p.name, 'gems', p.gems, 'items', to_jsonb(p.items), 'progress', p.progress,
+    'name', p.name, 'name_set', p.name_set, 'gems', p.gems, 'items', to_jsonb(p.items), 'progress', p.progress,
     'login', jsonb_build_object('day', p.login_day, 'streak', p.login_streak),
     'spin', jsonb_build_object('day', p.spin_day, 'history', coalesce(
       (select jsonb_agg(jsonb_build_object('day', s.day, 'gems', s.gems) order by s.day desc)
@@ -134,13 +135,16 @@ create or replace function public.get_me() returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin perform ns_finalize(); perform ns_player(); return ns_me(); end $$;
 
+-- First name is free; every later change costs 50 Gems.
 create or replace function public.set_name(p_name text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare n text := btrim(regexp_replace(coalesce(p_name,''), '[^[:alnum:] _.-]', '', 'g'));
+declare p players := ns_player(); n text := btrim(regexp_replace(coalesce(p_name,''), '[^A-Za-z0-9 _.-]', '', 'g'));
 begin
-  perform ns_player();
   if length(n) < 2 or length(n) > 16 then raise exception 'Name must be 2-16 letters or numbers'; end if;
-  update players set name = n where id = auth.uid();
+  if p.name_set and p.name = n then return ns_me(); end if;
+  if p.name_set and p.gems < 50 then raise exception 'You need 50 Gems to change your name'; end if;
+  update players set name = n, name_set = true,
+    gems = gems - (case when p.name_set then 50 else 0 end) where id = p.id;
   return ns_me();
 end $$;
 

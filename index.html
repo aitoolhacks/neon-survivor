@@ -255,7 +255,8 @@ const Net={
  },
  async rpc(fn,args){return this.http("/rest/v1/rpc/"+fn,args,await this.token())},
  async connect(){if(!this.on)return;try{this.apply(await this.rpc("get_me"));this.ready=true;this.error="";
-   const p=this.me.progress;if(p&&p.stats&&p.stats.runs>S.stats.runs){for(const k of["coins","perms","chars","char","best","stats"])if(p[k]!==undefined)S[k]=p[k];S=cleanSave(S);save()}}
+   const p=this.me.progress;if(p&&p.stats&&p.stats.runs>S.stats.runs){for(const k of["coins","perms","chars","char","best","stats"])if(p[k]!==undefined)S[k]=p[k];S=cleanSave(S);save()}
+   if(this.me.name_set){S.name=this.me.name;save()}else if(S.name)this.apply(await this.rpc("set_name",{p_name:S.name}))}
   catch(e){this.ready=false;this.error=e.message;console.warn("Online unavailable:",e.message)}},
  apply(me){this.me=me},
  sync(){if(!this.ready)return;const{coins,perms,chars,char,best,stats}=S;this.rpc("save_progress",{p:{coins,perms,chars,char,best,stats}}).catch(e=>console.warn(e.message))}
@@ -561,10 +562,23 @@ const btn=(a,label,extra="")=>`<button data-a="${a}" ${extra}>${label}</button>`
 const back=btn("go:menu","← Back");
 const page=(title,body)=>`<h2>${title}</h2>${wallet()}${body}${back}`;
 
+const NAME_COST=50;
+const cleanName=v=>String(v||"").replace(/[^A-Za-z0-9 _.\-]/g,"").trim().slice(0,16);
+const nameBox=(value,label)=>`<p><input id="name" maxlength="16" autocomplete="off" placeholder="Your name" value="${esc(value)}"></p>${btn("name",label,'class="primary" id="nameBtn"')}`;
+async function submitName(){
+ const n=cleanName($("name").value);if(n.length<2)throw new Error("Use 2-16 English letters or numbers");
+ const first=!S.name;if(n===S.name){show("menu");return}
+ if(!first&&Econ.gems()<NAME_COST)throw new Error("You need "+NAME_COST+" Gems to change your name");
+ if(Net.ready){Net.apply(await Net.rpc("set_name",{p_name:n}));S.name=Net.me.name}
+ else{if(!first)S.gems-=NAME_COST;S.name=n}
+ save();toast(first?"Welcome, "+S.name+"!":"Name changed (-"+NAME_COST+" Gems)");view="menu"}
+
 const VIEWS={
+welcome(){return `<h1>NEON<br>SURVIVOR</h1><h2>Choose your name</h2>${nameBox("","Start")}<p class="coin">⚠ Choose carefully! If you need to change your name later, it will cost ${NAME_COST} Gems.</p><p><small>No email or password needed. Your name stays on this device.</small></p>`},
+rename(){return page("Change Name",`<p>Current name: <b>${esc(S.name)}</b></p><p class="coin">⚠ Changing your name costs ${NAME_COST} Gems.</p>${nameBox("","Change for 💎 "+NAME_COST)}`)},
 menu(){const L=Econ.login(),ready=Econ.chalState().filter(c=>c.done&&!c.claimed).length;
- return `<h1>NEON<br>SURVIVOR</h1>${wallet()}<p>${CHARS[S.char].name} · ${WORLDS[S.world].name} · Best ${S.best}</p>${btn("start","▶ START GAME",'class="primary"')}<div class="grid">
- ${[["daily","🎯 Daily Challenge"+(ready?" ("+ready+"!)":"")],["login","📅 Daily Login"+(L.claimed?"":" •")],["spin","🎡 Lucky Spin"+(Econ.spinUsed()?"":" •")],["chars","🧬 Characters"],["worlds","🌍 Worlds"],["skins","✨ Skins"],["upgrades","⬆ Upgrades"],["board","🏆 Global Leaderboard"],["stats","📊 Statistics"],["sound","🔊 Sound Settings"]].map(([v,l])=>btn("go:"+v,l)).join("")}</div>`},
+ return `<h1>NEON<br>SURVIVOR</h1>${wallet()}<p>👤 <b>${esc(S.name)}</b></p><p>${CHARS[S.char].name} · ${WORLDS[S.world].name} · Best ${S.best}</p>${btn("start","▶ START GAME",'class="primary"')}<div class="grid">
+ ${[["daily","🎯 Daily Challenge"+(ready?" ("+ready+"!)":"")],["login","📅 Daily Login"+(L.claimed?"":" •")],["spin","🎡 Lucky Spin"+(Econ.spinUsed()?"":" •")],["chars","🧬 Characters"],["worlds","🌍 Worlds"],["skins","✨ Skins"],["upgrades","⬆ Upgrades"],["board","🏆 Global Leaderboard"],["stats","📊 Statistics"],["sound","🔊 Sound Settings"],["rename","✏ Change Name"]].map(([v,l])=>btn("go:"+v,l)).join("")}</div>`},
 daily(){return page("Daily Challenges",`<p>New challenges in <b data-cd="day"></b> (00:00 UTC)</p><div class="grid big">${Econ.chalState().map(c=>`<div class="card"><b>${c.text}</b><progress max="${c.goal}" value="${c.value}"></progress><small>${c.value} / ${c.goal}</small><span class="gem">💎 ${c.gems}</span>${btn("chal:"+c.i,c.claimed?"Claimed ✔":"Claim",c.done&&!c.claimed?"":"disabled")}</div>`).join("")}</div>`)},
 login(){const L=Econ.login(),done=L.claimed?(L.streak-1)%7+1:L.next;
  return page("Daily Login",`<p>Streak: ${L.streak} day(s). Missing a day restarts at Day 1.</p><div class="grid">${LOGIN.map((g,i)=>`<div class="card ${!L.claimed&&i===L.next?"sel":""}"><b>Day ${i+1}</b><span class="gem">💎 ${g}</span><small>${i<done?"Claimed ✔":!L.claimed&&i===L.next?"Today":"Upcoming"}</small></div>`).join("")}</div>${btn("claim",L.claimed?"Claimed today":"Claim 💎 "+LOGIN[L.next],'class="primary" '+(L.claimed?"disabled":""))}<p>Next reward: 💎 ${LOGIN[L.claimed?L.streak%7:L.next]} · reset in <b data-cd="day"></b></p>`)},
@@ -581,18 +595,20 @@ board(){
  const prize=r=>r===1?"💎500 🥇 Champion":r===2?"💎300 🥈":r===3?"💎180 🥉":r<=10?"💎60":"💎25";
  const table=(rows,withPrize)=>`<table><tr><th>#</th><th>Player</th><th>Score</th><th>Time</th><th>${withPrize?"Reward":"Total"}</th></tr>${rows.map(r=>`<tr class="${r.me?"me":""} ${r.rank<=3?"top":""}"><td>${r.rank}</td><td>${r.badge?esc(r.badge)+" ":""}${esc(r.name)}</td><td>${r.score}</td><td>${r.time==null?"":fmtTime(r.time)}</td><td>${withPrize?prize(r.rank):r.gems!=null?"💎"+r.gems:""}</td></tr>`).join("")||"<tr><td colspan=5>No entries yet.</td></tr>"}</table>`;
  const champ=board.weekly[0];
- return page("Global Leaderboard",`<p>Season ends in <b data-cd="week"></b></p><p>👑 This week's leader: <b>${champ?esc(champ.name):"—"}</b></p><p><input id="name" maxlength="16" placeholder="Your name" value="${esc(Net.me.name)}"> ${btn("name","Save name")}</p><h2>This Week</h2>${table(board.weekly,true)}<h2>All-Time</h2>${table(board.alltime,false)}<h2>Previous Seasons</h2>${board.history.map(h=>`<p><b>Week of ${esc(h.season)}</b></p>${table(h.rows,false)}`).join("")||"<p>None finalized yet.</p>"}`)},
+ return page("Global Leaderboard",`<p>Season ends in <b data-cd="week"></b></p><p>👑 This week's leader: <b>${champ?esc(champ.name):"—"}</b></p><p>Playing as <b>${esc(Net.me.name)}</b> ${btn("go:rename","Change name")}</p><h2>This Week</h2>${table(board.weekly,true)}<h2>All-Time</h2>${table(board.alltime,false)}<h2>Previous Seasons</h2>${board.history.map(h=>`<p><b>Week of ${esc(h.season)}</b></p>${table(h.rows,false)}`).join("")||"<p>None finalized yet.</p>"}`)},
 level(){return `<h2>LEVEL ${G.lvl} — Choose an upgrade</h2><div class="grid big">${cards.map((c,i)=>`<div class="card up ${c.rarity||""}" data-a="pick:${i}"><div class="icon">${c.icon}</div><b>${c.name}</b><small>${c.desc}</small><small>${c.rarity==="evo"?"EVOLUTION":(c.rarity||"common").toUpperCase()} · press ${i+1}</small></div>`).join("")}</div>`},
 pause(){return `<h2>PAUSED</h2>${btn("resume","Resume",'class="primary"')}<div class="grid">${btn("start","Restart")}${btn("mute",S.sfx||S.music?"Sound: ON":"Sound: OFF")}${btn("quit","Main Menu")}</div><p><small>Restart or Main Menu ends this run and keeps what you earned.</small></p>`},
 over(){const r=G.result;return `<h2>GAME OVER</h2>${r.newBest?'<p class="coin"><b>★ NEW PERSONAL BEST ★</b></p>':""}<table>${[["Final score",r.score],["Survival time",fmtTime(G.t)],["Level reached",G.lvl],["Enemies defeated",G.kills],["Bosses defeated",G.bosses],["Best combo",G.bestCombo],["Coins earned",G.coins],["Gems earned",G.gems],["Personal best",S.best],["Leaderboard",esc(r.rank)]].map(x=>`<tr><td>${x[0]}</td><td>${x[1]}</td></tr>`).join("")}</table>${wallet()}${btn("start","↻ Restart",'class="primary"')}<div class="grid">${btn("go:daily","Claim challenges")}${btn("go:menu","Main Menu")}</div>`}
 };
 
 function show(v){
+ if(v==="menu"&&!S.name)v="welcome";
  const el=$("screen"),playing=state==="play";$("pauseBtn").classList.toggle("hidden",!playing);$("abilityBtn").classList.toggle("hidden",!playing);
  if(!v){el.classList.add("hidden");return}
- const same=v===view,top=el.scrollTop;view=v;el.classList.remove("hidden");el.innerHTML=VIEWS[v]();el.scrollTop=same?top:0;tickCountdowns();
+ const same=v===view,top=el.scrollTop,typed=same&&$("name")?$("name").value:"";view=v;el.classList.remove("hidden");el.innerHTML=VIEWS[v]();el.scrollTop=same?top:0;tickCountdowns();
  el.querySelectorAll("[data-hero]").forEach(c=>{const[h,k]=c.dataset.hero.split("|"),g=c.getContext("2d");drawHero(g,h,k,c.width/2,c.height/2+8,1.3,-Math.PI/2,1.2)});
  el.querySelectorAll("[data-world]").forEach(c=>drawWorld(c.getContext("2d"),c.dataset.world,c.width,c.height,0,0,2,parts));
+ if(typed&&$("name"))$("name").value=typed;
  if(v==="spin")drawWheel();
 }
 function tickCountdowns(){document.querySelectorAll("[data-cd]").forEach(e=>e.textContent=fmtLeft(e.dataset.cd==="week"?nextWeek():nextReset()))}
@@ -632,7 +648,7 @@ async function act(a){
   else if(cmd==="char"){const c=CHARS[arg];if(!S.chars.includes(arg)){if(S.coins<c.cost)throw new Error("Not enough Coins");S.coins-=c.cost;S.chars.push(arg);reward(c.name+" unlocked!")}S.char=arg;save();Net.sync()}
   else if(cmd==="world"||cmd==="skin"){const kind=cmd+"s",had=Econ.owned(kind).includes(arg);if(await Econ.buy(kind,arg)){if(!had)reward("UNLOCKED!");S[cmd]=arg;save()}}
   else if(cmd==="perm"){const l=S.perms[arg]||0,cost=permCost(arg,l);if(l<PERMS[arg].max&&S.coins>=cost){S.coins-=cost;S.perms[arg]=l+1;save();Net.sync()}}
-  else if(cmd==="name"){Net.apply(await Net.rpc("set_name",{p_name:$("name").value}));toast("Name saved");loadBoard()}
+  else if(cmd==="name")await submitName();
   else if(cmd==="reconnect"){await Net.connect();if(Net.ready)loadBoard()}
  }catch(e){toast(e.message)}
  busy=false;if(state==="menu"||state==="over")show(view);
@@ -643,7 +659,7 @@ $("abilityBtn").addEventListener("pointerdown",e=>{e.preventDefault();emp()});
 
 /* ================= INPUT ================= */
 addEventListener("keydown",e=>{
- if(e.target.tagName==="INPUT")return;keys[e.code]=true;
+ if(e.target.tagName==="INPUT"){if(e.code==="Enter")act("name");return}keys[e.code]=true;
  if(e.code.startsWith("Arrow")||e.code==="Space")e.preventDefault();
  if(e.repeat)return;
  if(e.code==="Escape"||e.code==="KeyP")state==="pause"?resume():pause();
