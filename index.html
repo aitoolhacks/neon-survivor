@@ -39,6 +39,9 @@ tr.me{background:#38e8ff26}tr.top{font-weight:800;color:#ffe27a}
 .hudbtn{position:fixed;z-index:3;width:48px;height:48px;border-radius:50%;padding:0;background:#0d0a26bb}
 #pauseBtn{right:10px;top:calc(62px + env(safe-area-inset-top))}
 #abilityBtn{right:18px;bottom:calc(28px + env(safe-area-inset-bottom));width:78px;height:78px}
+#abilityBtn{font-size:26px;border:2px solid #ffb32e;box-shadow:0 0 18px #ffb32eaa;line-height:1.1}
+#abilityBtn small{display:block;font-size:10px;letter-spacing:1px}
+#abilityBtn.cooling{opacity:.35;filter:grayscale(1);box-shadow:none;font-size:22px}
 #toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:20;background:#1b1150ee;border:1px solid #5ff;border-radius:12px;padding:10px 18px;font-weight:700;max-width:92vw;text-align:center}
 #reward{position:fixed;left:50%;top:30%;transform:translate(-50%,-50%);z-index:9;pointer-events:none;font-size:clamp(34px,9vw,64px);font-weight:900;color:#5ff;text-shadow:0 0 24px #0ff;white-space:nowrap;animation:burst 2.2s forwards}
 @keyframes burst{0%{scale:.2;opacity:0}20%{scale:1.25;opacity:1}75%{scale:1;opacity:1}100%{scale:1;opacity:0;translate:0 -60px}}
@@ -52,7 +55,7 @@ input{font:inherit;padding:10px;border-radius:10px;border:1px solid #38e8ff88;ba
 <body>
 <canvas id="game"></canvas>
 <button id="pauseBtn" class="hudbtn hidden" aria-label="Pause">❚❚</button>
-<button id="abilityBtn" class="hudbtn hidden" aria-label="EMP ability">EMP</button>
+<button id="abilityBtn" class="hudbtn hidden" aria-label="Stun blast (Space)">💥</button>
 <div id="screen" class="screen"></div>
 <div id="toast" class="hidden"></div>
 <script>
@@ -63,6 +66,9 @@ const SUPABASE_URL = "";
 const SUPABASE_ANON_KEY = "";
 // Optional scenery art: paste a data URI ("data:image/jpeg;base64,...") per world. Empty = built-in procedural art.
 const WORLD_IMAGES = { cyber:"", inferno:"", frozen:"", jungle:"", void:"", celestial:"" };
+// Your own background music: put the file next to index.html and write its name here, e.g. "music.mp3".
+// Empty = built-in synth music. Only use songs you have the rights to use.
+const MUSIC_FILE = "";
 // Set true only for a Playgama build (loads the Playgama Bridge SDK from its CDN).
 const USE_PLAYGAMA = false;
 </script>
@@ -152,7 +158,11 @@ function audioInit(){if(!AC){const C=window.AudioContext||window.webkitAudioCont
 function tone(f,dur,type="square",vol=.05,slide=0){if(!AC)return;const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+dur);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+dur)}
 const SFX={shoot:[520,.07,"square",.018,-300],hit:[180,.06,"sawtooth",.025,-90],gem:[880,.07,"sine",.04,500],coin:[1200,.08,"triangle",.04,300],hurt:[120,.25,"sawtooth",.09,-70],boom:[90,.35,"sawtooth",.09,-60],level:[440,.4,"triangle",.08,700],boss:[70,1.1,"sawtooth",.12,40],win:[660,.6,"sine",.09,660]};
 function sfx(n){if(!S.sfx||!AC)return;const t=performance.now();if(t-(lastSfx[n]||0)<60)return;lastSfx[n]=t;tone(...SFX[n])}
-function musicSync(){const on=S.music&&AC&&!document.hidden;if(on&&!musicTimer)musicTimer=setInterval(()=>{const root=[55,55,65.4,49][Math.floor(step/16)%4],n=[1,2,3,2,4,3,2,1.5][step%8];tone(root*n*2,.18,"triangle",.022);if(step%4===0)tone(root,.3,"sine",.07);step++},190);else if(!on&&musicTimer){clearInterval(musicTimer);musicTimer=null}}
+let song=null,songFailed=false;
+function musicSync(){let on=S.music&&AC&&!document.hidden&&!window.platformMuted;
+ if(MUSIC_FILE&&!songFailed){
+  if(!song){song=new Audio(MUSIC_FILE);song.loop=true;song.volume=.4;song.onerror=()=>{songFailed=true;song=null;musicSync()}}
+  on?song.play().catch(()=>{}):song.pause();on=false}if(on&&!musicTimer)musicTimer=setInterval(()=>{const root=[55,55,65.4,49][Math.floor(step/16)%4],n=[1,2,3,2,4,3,2,1.5][step%8];tone(root*n*2,.18,"triangle",.022);if(step%4===0)tone(root,.3,"sine",.07);step++},190);else if(!on&&musicTimer){clearInterval(musicTimer);musicTimer=null}}
 
 /* ================= WORLD ART ================= */
 const worldImg={};
@@ -320,7 +330,7 @@ const PASSIVES={
  dmg:{name:"Damage",icon:"🗡️",v:.15,desc:"+15% damage"},rate:{name:"Attack Speed",icon:"⏩",v:.12,desc:"+12% attack speed"},
  spd:{name:"Movement",icon:"👟",v:.08,desc:"+8% move speed"},hp:{name:"Max Health",icon:"❤️",v:25,desc:"+25 max HP and heal"},
  crit:{name:"Critical",icon:"🎯",v:.07,desc:"+7% critical chance"},count:{name:"Projectiles",icon:"✳️",v:1,desc:"+1 projectile",rarity:"legendary"},
- range:{name:"Range",icon:"📡",v:.15,desc:"+15% weapon range"},emp:{name:"EMP Core",icon:"🔋",v:1,desc:"Stronger, faster EMP"},
+ range:{name:"Range",icon:"📡",v:.15,desc:"+15% weapon range"},emp:{name:"Blast Core",icon:"🔋",v:1,desc:"Bigger, faster Stun Blast"},
  regen:{name:"Nanobots",icon:"➕",v:1.2,desc:"+1.2 HP per second",rarity:"rare"}};
 
 function newRun(){
@@ -398,10 +408,19 @@ function fireWeapons(dt){
    w.cd=ev?.6:1.2;sfx("shoot")}
  }
 }
+const STUN_TIME=3;
 function emp(){
- if(state!=="play"||G.empCd>0)return;const rad=260+G.emp*40;G.empCd=Math.max(8,22-G.emp*3);G.inv=Math.max(G.inv,.8);G.shake=14;sfx("boom");
- G.fx.push({x:G.px,y:G.py,ring:rad,life:.5,col:"#fff"});G.foes.length=0;
- for(const e of G.enemies.slice())if((e.x-G.px)**2+(e.y-G.py)**2<rad*rad){damage(e,40+G.emp*30,true);if(!e.boss){const a=Math.atan2(e.y-G.py,e.x-G.px);e.x+=Math.cos(a)*90;e.y+=Math.sin(a)*90}}}
+ if(state!=="play"||G.empCd>0)return;const rad=240+G.emp*40;G.empCd=Math.max(8,20-G.emp*2);G.inv=Math.max(G.inv,.8);G.shake=20;G.flash=0;sfx("boom");
+ for(const[k,life,col]of[[1,.55,"#ffffff"],[.75,.45,"#ffb32e"],[.5,.35,"#ff4ad8"]])G.fx.push({x:G.px,y:G.py,ring:rad*k,life,col});
+ burst(G.px,G.py,"#ffb32e",60,520);burst(G.px,G.py,"#ffffff",30,380);G.foes.length=0;G.banner="STUN BLAST!";G.bannerT=1;
+ for(const e of G.enemies.slice())if((e.x-G.px)**2+(e.y-G.py)**2<(rad+e.r)**2){
+  e.stun=STUN_TIME;damage(e,30+G.emp*25,true);if(!e.boss){const a=Math.atan2(e.y-G.py,e.x-G.px);e.x+=Math.cos(a)*40;e.y+=Math.sin(a)*40}}}
+/* Spinning stars and crackling arcs over a stunned enemy. */
+function drawStun(e,t){
+ ctx.save();ctx.translate(e.x,e.y);ctx.globalAlpha=clamp(e.stun*2,0,1);ctx.shadowBlur=0;ctx.strokeStyle="#7ff6ff";ctx.lineWidth=2;
+ for(let i=0;i<3;i++){const a=t*9+i*TAU/3;ctx.beginPath();ctx.moveTo(Math.cos(a)*e.r,Math.sin(a)*e.r);ctx.lineTo(Math.cos(a+.3)*(e.r+rand(3,12)),Math.sin(a+.3)*(e.r+rand(3,12)));ctx.lineTo(Math.cos(a+.6)*e.r,Math.sin(a+.6)*e.r);ctx.stroke()}
+ ctx.fillStyle="#ffe14d";for(let i=0;i<3;i++){const a=t*5+i*TAU/3;ctx.save();ctx.translate(Math.cos(a)*(e.r*.8+6),-e.r-12+Math.sin(a)*4);ctx.beginPath();for(let k=0;k<10;k++){const q=k%2?2.2:5.5,b=k*TAU/10;ctx.lineTo(Math.cos(b)*q,Math.sin(b)*q)}ctx.closePath();ctx.fill();ctx.restore()}
+ ctx.restore()}
 
 function shootFoe(x,y,a,sp,dmg,col){if(G.foes.length<260)G.foes.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:5,dmg,col})}
 function bossAI(e,dt,a,dist){
@@ -430,6 +449,7 @@ function update(dt){
  if(G.t>=G.nextBoss){G.nextBoss+=BOSS_EVERY;spawnBoss()}
  for(const e of G.enemies){
   if(e.hp<=0)continue;e.hit-=dt;e.orb-=dt;const dx=G.px-e.x,dy=G.py-e.y,dist=Math.hypot(dx,dy)||1,a=Math.atan2(dy,dx);
+  if(e.stun>0){e.stun-=dt;continue}
   if(e.boss)bossAI(e,dt,a,dist);else{
    let sp=e.spd;e.cd-=dt;
    if(e.type==="shooter"){if(dist<230)sp=-sp*.6;else if(dist<300)sp=0;if(e.cd<=0&&dist<430){e.cd=2.4;shootFoe(e.x,e.y,a,210,e.dmg,e.col)}}
@@ -515,12 +535,12 @@ function draw(){
  for(const f of G.fx){if(!f.warn)continue;ctx.strokeStyle=f.col;ctx.fillStyle=f.col+"33";ctx.lineWidth=3;ctx.beginPath();ctx.arc(f.x,f.y,f.ring,0,TAU);ctx.stroke();ctx.beginPath();ctx.arc(f.x,f.y,f.ring*clamp(1-f.life/1.1,0,1),0,TAU);ctx.fill()}
  for(const e of G.enemies){
   ctx.save();ctx.translate(e.x,e.y);ctx.fillStyle=e.hit>0?"#fff":"#0c0820";ctx.strokeStyle=e.col;ctx.lineWidth=e.boss?5:3;ctx.shadowColor=e.col;ctx.shadowBlur=e.boss?30:e.elite?22:G.enemies.length<80?10:0;
-  const rot=e.type==="dart"?Math.atan2(G.py-e.y,G.px-e.x):t*(e.boss?.6:1.4);ngon(ctx,e.r,e.n,rot);ctx.fill();ctx.stroke();
+  const rot=e.stun>0?0:e.type==="dart"?Math.atan2(G.py-e.y,G.px-e.x):t*(e.boss?.6:1.4);ngon(ctx,e.r,e.n,rot);ctx.fill();ctx.stroke();
   ctx.fillStyle=e.col;ngon(ctx,e.r*.35,e.n,-rot*2);ctx.fill();
   if(e.boss){for(let i=0;i<e.n;i++){const a=rot+i/e.n*TAU,q=e.r+14+Math.sin(t*4+i)*6;ctx.beginPath();if(e.boss.kind===0){ctx.moveTo(Math.cos(a)*e.r,Math.sin(a)*e.r);ctx.lineTo(Math.cos(a)*q,Math.sin(a)*q);ctx.stroke()}else if(e.boss.kind===1){ctx.arc(Math.cos(a)*q,Math.sin(a)*q,5,0,TAU);ctx.fill()}else{ctx.arc(0,0,e.r+16,a,a+.6);ctx.stroke()}}}
   if(e.type==="bomber"&&Math.sin(t*14)>0){ctx.fillStyle="#fff";ctx.fillRect(-3,-3,6,6)}
   if(e.elite||e.type==="mini"){ctx.fillStyle="#400";ctx.fillRect(-e.r,-e.r-10,e.r*2,4);ctx.fillStyle=e.col;ctx.fillRect(-e.r,-e.r-10,e.r*2*clamp(e.hp/e.max,0,1),4)}
-  ctx.restore()}
+  ctx.restore();if(e.stun>0)drawStun(e,t)}
  ctx.globalCompositeOperation="lighter";
  for(const s of G.shots){ctx.strokeStyle=s.col;ctx.lineWidth=s.r;ctx.lineCap="round";ctx.beginPath();ctx.moveTo(s.x,s.y);ctx.lineTo(s.x-s.vx*.025,s.y-s.vy*.025);ctx.stroke()}
  const orb=G.weapons.orbit;if(orb){const n=(orb.evo?6:1+Math.ceil(orb.lvl/2))+G.count;for(let k=0;k<(orb.evo?2:1);k++)for(let i=0;i<n;i++){const a=G.t*(k?-2.6:3.2)+i/n*TAU,rad=(70+k*55)*G.range;ctx.save();ctx.translate(G.px+Math.cos(a)*rad,G.py+Math.sin(a)*rad);ctx.fillStyle=orb.evo?"#ff4ad8":"#c86bff";ngon(ctx,12,3,t*12);ctx.fill();ctx.restore()}}
@@ -549,7 +569,8 @@ function hud(t){
  let y=150;for(const c of Econ.chalState(runMetrics()))if(!c.claimed){txt((c.done?"✔ ":"")+c.text+"  "+c.value+"/"+c.goal,10,y,c.done?"#5f8":"#ffffffaa",11);y+=16}
  if(G.bannerT>0)txt(G.banner,W/2,H*.3,"#fff",Math.min(38,W/13),"center");
  if(joy.on){ctx.globalAlpha=.5;ctx.strokeStyle="#5ff";ctx.lineWidth=3;ctx.beginPath();ctx.arc(joy.x,joy.y,54,0,TAU);ctx.stroke();ctx.fillStyle="#5ff";ctx.beginPath();ctx.arc(joy.x+joy.dx*54,joy.y+joy.dy*54,22,0,TAU);ctx.fill();ctx.globalAlpha=1}
- $("abilityBtn").textContent=G.empCd>0?Math.ceil(G.empCd):"EMP"}
+ const ab=$("abilityBtn"),cool=G.empCd>0,label=cool?Math.ceil(G.empCd)+"s":"💥<small>SPACE</small>";
+ ab.classList.toggle("cooling",cool);if(ab.dataset.l!==label){ab.dataset.l=label;ab.innerHTML=label}}
 </script>
 <script>
 "use strict";
