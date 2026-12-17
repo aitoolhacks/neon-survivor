@@ -127,7 +127,22 @@ const defaults=()=>({coins:0,gems:0,perms:{},chars:["vex"],char:"vex",skins:["de
  best:0,stats:{runs:0,kills:0,bosses:0,time:0,coins:0,damage:0},login:{day:-9,streak:0},spin:{day:-9,history:[]},
  daily:{day:0,prog:{},claimed:[]},boss:{day:0,gems:0},sfx:true,music:true,scores:[],name:""});
 let S=defaults();
-try{const raw=JSON.parse(localStorage.getItem(SAVE_KEY));if(raw){const d=defaults();S=Object.assign(d,raw);S.stats=Object.assign(defaults().stats,raw.stats)}}catch(e){console.warn("Save unreadable, starting fresh",e)}
+/* Old or damaged saves (e.g. from an earlier version of the game) must never crash the game:
+   anything with the wrong type or an unknown id falls back to its default. */
+function cleanSave(raw){
+ const obj=v=>v&&typeof v==="object"&&!Array.isArray(v);
+ const fix=(def,v)=>{
+  if(typeof def==="number")return Number.isFinite(v)?v:def;
+  if(Array.isArray(def))return Array.isArray(v)?v:def;
+  if(obj(def)){if(!obj(v))return def;const o=Object.assign({},v);for(const k in def)o[k]=fix(def[k],v[k]);return o}
+  return typeof v===typeof def?v:def};
+ const s=fix(defaults(),raw),has=(t,k)=>Object.prototype.hasOwnProperty.call(t,k);
+ for(const[list,one,table,base]of[["chars","char",CHARS,"vex"],["skins","skin",SKINS,"default"],["worlds","world",WORLDS,"cyber"]]){
+  s[list]=[...new Set([base,...s[list].filter(id=>has(table,id))])];if(!s[list].includes(s[one]))s[one]=base}
+ s.coins=Math.max(0,s.coins);s.gems=Math.max(0,s.gems);
+ s.scores=s.scores.filter(r=>obj(r)&&Number.isFinite(r.score));s.spin.history=s.spin.history.filter(obj);
+ return s}
+try{const raw=JSON.parse(localStorage.getItem(SAVE_KEY));if(raw)S=cleanSave(raw)}catch(e){console.warn("Save unreadable, starting fresh",e)}
 function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(S))}catch(e){}}
 function rollDay(){const d=dayNum();if(d>S.daily.day){S.daily={day:d,prog:{},claimed:[]};save()}if(d>S.boss.day){S.boss={day:d,gems:0};save()}}
 
@@ -240,7 +255,7 @@ const Net={
  },
  async rpc(fn,args){return this.http("/rest/v1/rpc/"+fn,args,await this.token())},
  async connect(){if(!this.on)return;try{this.apply(await this.rpc("get_me"));this.ready=true;this.error="";
-   const p=this.me.progress;if(p&&p.stats&&p.stats.runs>S.stats.runs){for(const k of["coins","perms","chars","char","best","stats"])if(p[k]!==undefined)S[k]=p[k];save()}}
+   const p=this.me.progress;if(p&&p.stats&&p.stats.runs>S.stats.runs){for(const k of["coins","perms","chars","char","best","stats"])if(p[k]!==undefined)S[k]=p[k];S=cleanSave(S);save()}}
   catch(e){this.ready=false;this.error=e.message;console.warn("Online unavailable:",e.message)}},
  apply(me){this.me=me},
  sync(){if(!this.ready)return;const{coins,perms,chars,char,best,stats}=S;this.rpc("save_progress",{p:{coins,perms,chars,char,best,stats}}).catch(e=>console.warn(e.message))}
