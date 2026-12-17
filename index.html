@@ -66,9 +66,9 @@ const SUPABASE_URL = "";
 const SUPABASE_ANON_KEY = "";
 // Optional scenery art: paste a data URI ("data:image/jpeg;base64,...") per world. Empty = built-in procedural art.
 const WORLD_IMAGES = { cyber:"", inferno:"", frozen:"", jungle:"", void:"", celestial:"" };
-// Your own background music: put the file next to index.html and write its name here, e.g. "music.mp3".
-// Empty = built-in synth music. Only use songs you have the rights to use.
-const MUSIC_FILE = "";
+// Background music: keep these files next to index.html (CC0, Abstraction / Tallbeard Studios).
+// A missing file falls back to the built-in synth music.
+const MUSIC = { name:"name.mp3", menu:"menu.mp3", game:"game.mp3", boss:"boss.mp3" };
 // Set true only for a Playgama build (loads the Playgama Bridge SDK from its CDN).
 const USE_PLAYGAMA = false;
 </script>
@@ -158,11 +158,26 @@ function audioInit(){if(!AC){const C=window.AudioContext||window.webkitAudioCont
 function tone(f,dur,type="square",vol=.05,slide=0){if(!AC)return;const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+dur);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+dur)}
 const SFX={shoot:[520,.07,"square",.018,-300],hit:[180,.06,"sawtooth",.025,-90],gem:[880,.07,"sine",.04,500],coin:[1200,.08,"triangle",.04,300],hurt:[120,.25,"sawtooth",.09,-70],boom:[90,.35,"sawtooth",.09,-60],level:[440,.4,"triangle",.08,700],boss:[70,1.1,"sawtooth",.12,40],win:[660,.6,"sine",.09,660]};
 function sfx(n){if(!S.sfx||!AC)return;const t=performance.now();if(t-(lastSfx[n]||0)<60)return;lastSfx[n]=t;tone(...SFX[n])}
-let song=null,songFailed=false;
-function musicSync(){let on=S.music&&AC&&!document.hidden&&!window.platformMuted;
- if(MUSIC_FILE&&!songFailed){
-  if(!song){song=new Audio(MUSIC_FILE);song.loop=true;song.volume=.4;song.onerror=()=>{songFailed=true;song=null;musicSync()}}
-  on?song.play().catch(()=>{}):song.pause();on=false}if(on&&!musicTimer)musicTimer=setInterval(()=>{const root=[55,55,65.4,49][Math.floor(step/16)%4],n=[1,2,3,2,4,3,2,1.5][step%8];tone(root*n*2,.18,"triangle",.022);if(step%4===0)tone(root,.3,"sine",.07);step++},190);else if(!on&&musicTimer){clearInterval(musicTimer);musicTimer=null}}
+const songs={},VOL=.8;let unlocked=false;
+function getSong(k){
+ if(!songs[k]){const a=new Audio(MUSIC[k]);a.loop=true;a.preload="auto";a.volume=0;a.onerror=()=>a.failed=true;songs[k]=a}
+ return songs[k]}
+/* Which track fits what is on screen right now. */
+function wantedTrack(){
+ if(state==="play"||state==="level"||state==="pause")return G.enemies.some(e=>e.boss&&e.hp>0)?"boss":"game";
+ return !S.name||view==="welcome"||view==="rename"?"name":"menu"}
+function musicSync(){
+ const on=S.music&&!document.hidden&&!window.platformMuted,want=wantedTrack(),cur=getSong(want);
+ for(const k in songs){const a=songs[k];if(k===want&&on)continue;
+  a.volume=Math.max(0,a.volume-.2);if(!on||a.volume<=0)a.pause()}
+ if(on&&!cur.failed){if(cur.paused){if(want==="boss")cur.currentTime=0;cur.play().catch(()=>{})}cur.volume=Math.min(VOL,cur.volume+.16)}
+ const synth=on&&cur.failed&&AC;
+ if(synth&&!musicTimer)musicTimer=setInterval(()=>{const root=[55,55,65.4,49][Math.floor(step/16)%4],n=[1,2,3,2,4,3,2,1.5][step%8];tone(root*n*2,.18,"triangle",.022);if(step%4===0)tone(root,.3,"sine",.07);step++},190);
+ else if(!synth&&musicTimer){clearInterval(musicTimer);musicTimer=null}}
+/* Browsers only allow sound after a tap or key press; this also primes every track (needed on iPhone). */
+function unlockMusic(){
+ audioInit();if(unlocked)return;unlocked=true;
+ for(const k in MUSIC){const a=getSong(k);if(k===wantedTrack())continue;a.muted=true;a.play().then(()=>{if(k!==wantedTrack())a.pause();a.muted=false}).catch(()=>a.muted=false)}}
 
 /* ================= WORLD ART ================= */
 const worldImg={};
@@ -697,6 +712,8 @@ addEventListener("blur",()=>{pause();for(const k in keys)keys[k]=false});
 let last=performance.now();
 function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(state==="play")update(dt);draw();requestAnimationFrame(frame)}
 show("menu");requestAnimationFrame(frame);
+for(const ev of["pointerup","keydown"])addEventListener(ev,unlockMusic,true);
+setInterval(musicSync,120);
 Net.connect().then(()=>{if(state==="menu")show(view)});
 if(USE_PLAYGAMA){const s=document.createElement("script");s.src="https://bridge.playgama.com/v1/stable/playgama-bridge.js";
  s.onload=()=>bridge.initialize().then(()=>bridge.platform.sendMessage("game_ready")).catch(e=>console.warn("Playgama:",e));
