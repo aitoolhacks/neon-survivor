@@ -42,6 +42,9 @@ tr.me{background:#38e8ff26}tr.top{font-weight:800;color:#ffe27a}
 #abilityBtn{font-size:26px;border:2px solid #ffb32e;box-shadow:0 0 18px #ffb32eaa;line-height:1.1}
 #abilityBtn small{display:block;font-size:10px;letter-spacing:1px}
 #abilityBtn.cooling{opacity:.35;filter:grayscale(1);box-shadow:none;font-size:22px}
+#aimBtn{right:10px;top:calc(118px + env(safe-area-inset-top));font-size:11px}
+.nudge{animation:nudge .8s ease-in-out infinite alternate}
+@keyframes nudge{to{transform:scale(1.12);box-shadow:0 0 34px #5ff}}
 #toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:20;background:#1b1150ee;border:1px solid #5ff;border-radius:12px;padding:10px 18px;font-weight:700;max-width:92vw;text-align:center}
 #reward{position:fixed;left:50%;top:30%;transform:translate(-50%,-50%);z-index:9;pointer-events:none;font-size:clamp(34px,9vw,64px);font-weight:900;color:#5ff;text-shadow:0 0 24px #0ff;white-space:nowrap;animation:burst 2.2s forwards}
 @keyframes burst{0%{scale:.2;opacity:0}20%{scale:1.25;opacity:1}75%{scale:1;opacity:1}100%{scale:1;opacity:0;translate:0 -60px}}
@@ -55,6 +58,7 @@ input{font:inherit;padding:10px;border-radius:10px;border:1px solid #38e8ff88;ba
 <body>
 <canvas id="game"></canvas>
 <button id="pauseBtn" class="hudbtn hidden" aria-label="Pause">❚❚</button>
+<button id="aimBtn" class="hudbtn hidden" aria-label="Toggle auto aim (Q)">AUTO</button>
 <button id="abilityBtn" class="hudbtn hidden" aria-label="Stun blast (Space)">💥</button>
 <div id="screen" class="screen"></div>
 <div id="toast" class="hidden"></div>
@@ -62,13 +66,15 @@ input{font:inherit;padding:10px;border-radius:10px;border:1px solid #38e8ff88;ba
 "use strict";
 /* ================= CONFIG ================= */
 // Supabase: paste your Project URL and anon (public) key. NEVER put the service_role key here.
-const SUPABASE_URL = "";
-const SUPABASE_ANON_KEY = "";
+const SUPABASE_URL = "https://vgvegfzeiqtnsedzwlmv.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_f1djurPy5WB7FhJJZU6Btg_up4_6iMV";
 // Optional scenery art: paste a data URI ("data:image/jpeg;base64,...") per world. Empty = built-in procedural art.
 const WORLD_IMAGES = { cyber:"", inferno:"", frozen:"", jungle:"", void:"", celestial:"" };
 // Background music: keep these files next to index.html (CC0, Abstraction / Tallbeard Studios).
 // A missing file falls back to the built-in synth music.
 const MUSIC = { name:"name.mp3", menu:"menu.mp3", game:"game.mp3", boss:"boss.mp3" };
+// SHA-256 of the creator code (the code itself is not stored in this file).
+const CREATOR_HASH = "c9e1ba8c7e6ef6ad9db6351f377fd052605a7d4d03b1cdfa2a82547a8e4fba13";
 // Set true only for a Playgama build (loads the Playgama Bridge SDK from its CDN).
 const USE_PLAYGAMA = false;
 </script>
@@ -131,7 +137,7 @@ const challenges=(d=dayNum())=>CH_POOL.map((p,i)=>{const c=p[(d+i)%p.length];ret
 const SAVE_KEY="neonSurvivor_v1";
 const defaults=()=>({coins:0,gems:0,perms:{},chars:["vex"],char:"vex",skins:["default"],skin:"default",worlds:["cyber"],world:"cyber",
  best:0,stats:{runs:0,kills:0,bosses:0,time:0,coins:0,damage:0},login:{day:-9,streak:0},spin:{day:-9,history:[]},
- daily:{day:0,prog:{},claimed:[]},boss:{day:0,gems:0},sfx:true,music:true,scores:[],name:""});
+ daily:{day:0,prog:{},claimed:[]},boss:{day:0,gems:0},sfx:true,music:true,autoAim:true,creator:false,scores:[],name:""});
 let S=defaults();
 /* Old or damaged saves (e.g. from an earlier version of the game) must never crash the game:
    anything with the wrong type or an unknown id falls back to its default. */
@@ -266,10 +272,12 @@ function drawHero(g,charId,skinId,x,y,t,face,scale=1){
 const Net={
  on:!!(SUPABASE_URL&&SUPABASE_ANON_KEY), session:null, ready:false, error:"", me:null,
  async http(path,body,token){
-  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
-  try{const r=await fetch(SUPABASE_URL.replace(/\/$/,"")+path,{method:"POST",signal:ctl.signal,headers:{apikey:SUPABASE_ANON_KEY,"Content-Type":"application/json",Authorization:"Bearer "+(token||SUPABASE_ANON_KEY)},body:JSON.stringify(body||{})});
-   const j=await r.json().catch(()=>null);if(!r.ok)throw new Error((j&&(j.message||j.msg||j.error_description))||"HTTP "+r.status);return j}
-  finally{clearTimeout(to)}
+  // Timeout via Promise.race (no AbortSignal: sandboxed previews cannot clone it).
+  let timer;const limit=new Promise((_,rej)=>timer=setTimeout(()=>rej(new Error("Server timed out")),8000));
+  try{return await Promise.race([limit,(async()=>{
+   const r=await fetch(SUPABASE_URL.replace(/\/$/,"")+path,{method:"POST",headers:{apikey:SUPABASE_ANON_KEY,"Content-Type":"application/json",Authorization:"Bearer "+(token||SUPABASE_ANON_KEY)},body:JSON.stringify(body||{})});
+   const j=await r.json().catch(()=>null);if(!r.ok)throw new Error((j&&(j.message||j.msg||j.error_description))||"HTTP "+r.status);return j})()])}
+  finally{clearTimeout(timer)}
  },
  store(s){this.session={access:s.access_token,refresh:s.refresh_token,exp:Date.now()+(s.expires_in-60)*1000};try{localStorage.setItem("ns_session",JSON.stringify(this.session))}catch(e){}},
  async token(){
@@ -294,9 +302,11 @@ const Econ={
  online:()=>Net.ready,
  gems(){return this.online()?Net.me.gems:S.gems},
  owned(kind){ // kind: worlds | skins
+  if(S.creator)return Object.keys(kind==="worlds"?WORLDS:SKINS);
   if(!this.online())return S[kind];const base=kind==="worlds"?["cyber"]:["default"],p=kind==="worlds"?"world:":"skin:";
   const list=base.concat(Net.me.items.filter(i=>i.startsWith(p)).map(i=>i.slice(p.length)));if(kind==="skins"&&S.stats.bosses>=10)list.push("slayer");return list},
  async buy(kind,id){
+  if(S.creator)return true;
   const data=kind==="worlds"?WORLDS[id]:SKINS[id];if(this.owned(kind).includes(id))return true;if(!data.cost)return false;
   if(this.online()){Net.apply(await Net.rpc("buy_item",{p_item:(kind==="worlds"?"world:":"skin:")+id}));return true}
   if(S.gems<data.cost)throw new Error("Not enough Gems");S.gems-=data.cost;S[kind].push(id);save();return true},
@@ -350,7 +360,7 @@ const PASSIVES={
 
 function newRun(){
  audioInit();rollDay();const ch=CHARS[S.char],p=S.perms,maxHp=ch.hp+10*(p.hp||0);
- G={t:0,px:0,py:0,face:0,hp:maxHp,maxHp,lvl:1,xp:0,need:6,coins:0,gems:0,kills:0,bosses:0,damage:0,combo:0,comboT:0,bestCombo:0,
+ G={t:0,px:0,py:0,face:0,hp:maxHp,maxHp,lvl:1,xp:0,need:6,idle:0,moved:false,coins:0,gems:0,kills:0,bosses:0,damage:0,combo:0,comboT:0,bestCombo:0,
   enemies:[],shots:[],foes:[],drops:[],fx:[],texts:[],weapons:{[ch.weapon]:{lvl:1,cd:0,evo:false}},lv:{},
   dmg:ch.dmg*(1+.06*(p.dmg||0)),rate:1,spd:ch.spd*(1+.03*(p.spd||0)),crit:ch.crit,count:0,range:1,regen:0,emp:1,empCd:0,
   magnet:110*(1+.15*(p.magnet||0)),greed:1+.1*(p.greed||0),revive:p.revive||0,inv:1,shake:0,flash:0,spawnT:0,
@@ -409,16 +419,16 @@ function fireWeapons(dt){
     for(const e of G.enemies.slice())if(e.orb<=0&&(e.x-x)**2+(e.y-y)**2<(e.r+13)**2){e.orb=.28;damage(e,10+L*5)}}
    continue}
   w.cd-=dt*G.rate;if(w.cd>0)continue;
-  if(id==="bolt"){const t=nearest(G.px,G.py,430*R);if(!t)continue;const n=1+G.count+(L>=3)+(L>=5),a=Math.atan2(t.y-G.py,t.x-G.px);
+  if(id==="bolt"){const t=S.autoAim?nearest(G.px,G.py,430*R):null;if(S.autoAim&&!t)continue;const n=1+G.count+(L>=3)+(L>=5),a=t?Math.atan2(t.y-G.py,t.x-G.px):aimAngle();
    for(let i=0;i<n;i++){const q=a+(i-(n-1)/2)*.13;G.shots.push({x:G.px,y:G.py,vx:Math.cos(q)*600,vy:Math.sin(q)*600,life:.75*R,dmg:14+L*5+(ev?14:0),pierce:ev?6:0,r:ev?7:5,col:ev?"#ff4ad8":"#3ef2ff",hit:new Set()})}
    w.cd=ev?.26:.48;sfx("shoot")}
   else if(id==="nova"){const rad=(ev?230:100+L*16)*R;if(!nearest(G.px,G.py,rad+40))continue;G.fx.push({x:G.px,y:G.py,ring:rad,life:.35,col:ev?"#ff4ad8":"#ff8a3d"});
    for(const e of G.enemies.slice())if((e.x-G.px)**2+(e.y-G.py)**2<(rad+e.r)**2){damage(e,(14+L*8)*(ev?1.6:1)*(1+.25*G.count))}
    if(ev)G.hp=Math.min(G.maxHp,G.hp+3);w.cd=1.9-L*.12}
-  else if(id==="rocket"){const t=nearest(G.px,G.py,480*R);if(!t)continue;const n=1+G.count+(L>=4);
-   for(let i=0;i<n;i++){const a=Math.atan2(t.y-G.py,t.x-G.px)+(i-(n-1)/2)*.45;G.shots.push({x:G.px,y:G.py,vx:Math.cos(a)*330,vy:Math.sin(a)*330,life:1.8,dmg:22+L*9,pierce:0,r:8,col:"#ffb12b",boom:(65+L*9)*R,cluster:ev,homing:true,hit:new Set()})}
+  else if(id==="rocket"){const t=S.autoAim?nearest(G.px,G.py,480*R):null;if(S.autoAim&&!t)continue;const n=1+G.count+(L>=4);
+   for(let i=0;i<n;i++){const a=(t?Math.atan2(t.y-G.py,t.x-G.px):aimAngle())+(i-(n-1)/2)*.45;G.shots.push({x:G.px,y:G.py,vx:Math.cos(a)*330,vy:Math.sin(a)*330,life:1.8,dmg:22+L*9,pierce:0,r:8,col:"#ffb12b",boom:(65+L*9)*R,cluster:ev,homing:S.autoAim,hit:new Set()})}
    w.cd=1.7-L*.1}
-  else if(id==="chain"){let t=nearest(G.px,G.py,360*R);if(!t)continue;let x=G.px,y=G.py;const seen=new Set(),jumps=(ev?11:2+L)+G.count*2;
+  else if(id==="chain"){let t=S.autoAim?nearest(G.px,G.py,360*R):coneTarget(aimAngle(),360*R);if(!t)continue;let x=G.px,y=G.py;const seen=new Set(),jumps=(ev?11:2+L)+G.count*2;
    for(let i=0;i<jumps&&t;i++){seen.add(t);G.fx.push({x,y,x2:t.x,y2:t.y,life:.18,col:ev?"#ff4ad8":"#6dff9c"});x=t.x;y=t.y;damage(t,13+L*6);t=nearest(x,y,190*R,seen)}
    w.cd=ev?.6:1.2;sfx("shoot")}
  }
@@ -449,12 +459,16 @@ function bossAI(e,dt,a,dist){
  else{ if(turn){for(let i=-3;i<=3;i++)shootFoe(e.x,e.y,a+i*.16,260,e.dmg*.55,e.col)}else{G.fx.push({x:G.px,y:G.py,ring:110,life:1.1,col:e.col,warn:true,dmg:e.dmg});} b.cd=1.7/rage}
 }
 
+const aim={x:0,y:0,mouse:false,id:null};
+const aimAngle=()=>aim.id!==null||aim.mouse?Math.atan2(aim.y-H/2,aim.x-W/2):G.face;
+function coneTarget(a,max){let best=null,bd=max*max;for(const e of G.enemies){if(e.hp<=0)continue;const d=(e.x-G.px)**2+(e.y-G.py)**2,q=Math.atan2(e.y-G.py,e.x-G.px)-a;if(d<bd&&Math.abs(Math.atan2(Math.sin(q),Math.cos(q)))<.5){bd=d;best=e}}return best}
+function toggleAim(){S.autoAim=!S.autoAim;save();toast(S.autoAim?"Auto aim ON":"Auto aim OFF: aim with mouse, second finger, or your movement direction")}
 const keys={},joy={on:false,id:null,x:0,y:0,dx:0,dy:0};
 function update(dt){
  G.t+=dt;G.inv-=dt;G.empCd-=dt;G.shake*=Math.pow(.02,dt);G.flash-=dt;G.bannerT-=dt;G.comboT-=dt;if(G.comboT<=0)G.combo=0;
  G.hp=Math.min(G.maxHp,G.hp+G.regen*dt);
  let mx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0),my=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
- if(joy.on){mx=joy.dx;my=joy.dy}const len=Math.hypot(mx,my);if(len>.05){const k=G.spd*dt/Math.max(1,len);G.px+=mx*k;G.py+=my*k;G.face=Math.atan2(my,mx)}
+ if(joy.on){mx=joy.dx;my=joy.dy}const len=Math.hypot(mx,my);G.idle=len>.05?0:G.idle+dt;if(len>.05){G.moved=true;const k=G.spd*dt/Math.max(1,len);G.px+=mx*k;G.py+=my*k;G.face=Math.atan2(my,mx)}
  // waves
  G.spawnT-=dt;if(G.spawnT<=0){const wave=1+Math.floor(G.t/30);G.spawnT=Math.max(.22,1.1-G.t/300);
   const pool=["drone","drone","dart"];if(G.t>40)pool.push("splitter","dart");if(G.t>70)pool.push("shooter");if(G.t>100)pool.push("tank","bomber");
@@ -568,6 +582,13 @@ function draw(){
  if(G.inv<=0||Math.sin(t*30)>0)drawHero(ctx,S.char,S.skin,G.px,G.py,t,G.face);
  ctx.textAlign="center";for(const x of G.texts){ctx.font="bold "+x.size+"px system-ui";ctx.fillStyle=x.col;ctx.fillText(x.s,x.x,x.y)}
  ctx.restore();hud(t)}
+/* Shown to anyone who has not moved yet, or who stops for 4 seconds. */
+function drawGuide(t){
+ const touch=matchMedia("(pointer:coarse)").matches,x=W/2,y=H*.72,a=t*3.2;ctx.save();ctx.textAlign="center";
+ ctx.fillStyle="#000a";ctx.beginPath();ctx.arc(x,y,62,0,TAU);ctx.fill();ctx.strokeStyle="#5ff";ctx.lineWidth=3;ctx.setLineDash([10,8]);ctx.beginPath();ctx.arc(x,y,44,0,TAU);ctx.stroke();ctx.setLineDash([]);
+ ctx.font="36px system-ui";ctx.fillStyle="#fff";ctx.fillText(touch?"👆":"⌨",x+(touch?Math.cos(a)*40:0),y+(touch?Math.sin(a)*40+22:12));
+ ctx.font="bold "+Math.min(16,W/26)+"px system-ui";ctx.fillText(touch?"Hold and rotate your finger to move":"Move with W A S D or arrow keys",x,y+88);
+ ctx.fillStyle="#ffd84d";ctx.fillText(touch?"Tap 💥 to stun enemies":"SPACE = stun blast · Q = auto aim",x,y+110);ctx.restore()}
 function bar(x,y,w,h,f,col){ctx.fillStyle="#000a";ctx.fillRect(x,y,w,h);ctx.fillStyle=col;ctx.fillRect(x,y,w*clamp(f,0,1),h);ctx.strokeStyle="#ffffff55";ctx.lineWidth=1;ctx.strokeRect(x,y,w,h)}
 function hud(t){
  const txt=(s,x,y,col="#fff",size=14,al="left")=>{ctx.font="bold "+size+"px system-ui";ctx.textAlign=al;ctx.fillStyle="#000b";ctx.fillText(s,x+1,y+1);ctx.fillStyle=col;ctx.fillText(s,x,y)};
@@ -584,6 +605,9 @@ function hud(t){
  let y=150;for(const c of Econ.chalState(runMetrics()))if(!c.claimed){txt((c.done?"✔ ":"")+c.text+"  "+c.value+"/"+c.goal,10,y,c.done?"#5f8":"#ffffffaa",11);y+=16}
  if(G.bannerT>0)txt(G.banner,W/2,H*.3,"#fff",Math.min(38,W/13),"center");
  if(joy.on){ctx.globalAlpha=.5;ctx.strokeStyle="#5ff";ctx.lineWidth=3;ctx.beginPath();ctx.arc(joy.x,joy.y,54,0,TAU);ctx.stroke();ctx.fillStyle="#5ff";ctx.beginPath();ctx.arc(joy.x+joy.dx*54,joy.y+joy.dy*54,22,0,TAU);ctx.fill();ctx.globalAlpha=1}
+ $("aimBtn").textContent=S.autoAim?"AUTO":"AIM";
+ if(!S.autoAim&&state==="play"){const a=aimAngle(),x=W/2,y=H/2;ctx.strokeStyle="#ffffff99";ctx.lineWidth=2;ctx.setLineDash([6,8]);ctx.beginPath();ctx.moveTo(x+Math.cos(a)*34,y+Math.sin(a)*34);ctx.lineTo(x+Math.cos(a)*130,y+Math.sin(a)*130);ctx.stroke();ctx.setLineDash([])}
+ if(state==="play"&&(G.idle>4||(!G.moved&&G.t>.5)))drawGuide(t);
  const ab=$("abilityBtn"),cool=G.empCd>0,label=cool?Math.ceil(G.empCd)+"s":"💥<small>SPACE</small>";
  ab.classList.toggle("cooling",cool);if(ab.dataset.l!==label){ab.dataset.l=label;ab.innerHTML=label}}
 </script>
@@ -614,17 +638,17 @@ welcome(){return `<h1>NEON<br>SURVIVOR</h1><h2>Choose your name</h2>${nameBox(""
 rename(){return page("Change Name",`<p>Current name: <b>${esc(S.name)}</b></p><p class="coin">⚠ Changing your name costs ${NAME_COST} Gems.</p>${nameBox("","Change for 💎 "+NAME_COST)}`)},
 menu(){const L=Econ.login(),ready=Econ.chalState().filter(c=>c.done&&!c.claimed).length;
  return `<h1>NEON<br>SURVIVOR</h1>${wallet()}<p>👤 <b>${esc(S.name)}</b></p><p>${CHARS[S.char].name} · ${WORLDS[S.world].name} · Best ${S.best}</p>${btn("start","▶ START GAME",'class="primary"')}<div class="grid">
- ${[["daily","🎯 Daily Challenge"+(ready?" ("+ready+"!)":"")],["login","📅 Daily Login"+(L.claimed?"":" •")],["spin","🎡 Lucky Spin"+(Econ.spinUsed()?"":" •")],["chars","🧬 Characters"],["worlds","🌍 Worlds"],["skins","✨ Skins"],["upgrades","⬆ Upgrades"],["board","🏆 Global Leaderboard"],["stats","📊 Statistics"],["sound","🔊 Sound Settings"],["rename","✏ Change Name"]].map(([v,l])=>btn("go:"+v,l)).join("")}</div>`},
+ ${[["daily","🎯 Daily Challenge"+(ready?" ("+ready+"!)":"")],["login","📅 Daily Login"+(L.claimed?"":" •")],["spin","🎡 Lucky Spin"+(Econ.spinUsed()?"":" •")],["chars","🧬 Characters"],["worlds","🌍 Worlds"],["skins","✨ Skins"],["upgrades","⬆ Upgrades"],["board","🏆 Global Leaderboard"],["stats","📊 Statistics"],["sound","⚙ Settings"],["rename","✏ Change Name"]].map(([v,l])=>btn("go:"+v,l)).join("")}</div>`},
 daily(){return page("Daily Challenges",`<p>New challenges in <b data-cd="day"></b> (00:00 UTC)</p><div class="grid big">${Econ.chalState().map(c=>`<div class="card"><b>${c.text}</b><progress max="${c.goal}" value="${c.value}"></progress><small>${c.value} / ${c.goal}</small><span class="gem">💎 ${c.gems}</span>${btn("chal:"+c.i,c.claimed?"Claimed ✔":"Claim",c.done&&!c.claimed?"":"disabled")}</div>`).join("")}</div>`)},
 login(){const L=Econ.login(),done=L.claimed?(L.streak-1)%7+1:L.next;
  return page("Daily Login",`<p>Streak: ${L.streak} day(s). Missing a day restarts at Day 1.</p><div class="grid">${LOGIN.map((g,i)=>`<div class="card ${!L.claimed&&i===L.next?"sel":""}"><b>Day ${i+1}</b><span class="gem">💎 ${g}</span><small>${i<done?"Claimed ✔":!L.claimed&&i===L.next?"Today":"Upcoming"}</small></div>`).join("")}</div>${btn("claim",L.claimed?"Claimed today":"Claim 💎 "+LOGIN[L.next],'class="primary" '+(L.claimed?"disabled":""))}<p>Next reward: 💎 ${LOGIN[L.claimed?L.streak%7:L.next]} · reset in <b data-cd="day"></b></p>`)},
 spin(){const used=Econ.spinUsed();return page("Lucky Spin",`<div class="wheelbox"><canvas id="wheel" width="600" height="600"></canvas></div>${btn("spin",used?"Used today":"SPIN",'class="primary" id="spinBtn" '+(used||spinning?"disabled":""))}<p>Next free spin: <b data-cd="day"></b></p><p><small>Odds: ${SPIN.map(([g,w])=>g+"💎 "+w+"%").join(" · ")}</small></p><p><small>History: ${Econ.spinHistory().slice(0,7).map(h=>new Date(h.day*864e5).toISOString().slice(5,10)+" +"+h.gems).join(", ")||"none yet"}</small></p>`)},
-chars(){return page("Characters",`<div class="grid big">${Object.entries(CHARS).map(([id,c])=>{const own=S.chars.includes(id),sel=S.char===id;return `<div class="card ${sel?"sel":""}"><canvas width="220" height="110" data-hero="${id}|${S.skin}"></canvas><b>${c.name}</b><small>${c.desc}<br>HP ${c.hp} · Speed ${c.spd} · Crit ${Math.round(c.crit*100)}%</small>${btn("char:"+id,sel?"Selected ✔":own?"Select":"🪙 "+c.cost,sel?"disabled":"")}</div>`}).join("")}</div>`)},
+chars(){return page("Characters",`<div class="grid big">${Object.entries(CHARS).map(([id,c])=>{const own=S.creator||S.chars.includes(id),sel=S.char===id;return `<div class="card ${sel?"sel":""}"><canvas width="220" height="110" data-hero="${id}|${S.skin}"></canvas><b>${c.name}</b><small>${c.desc}<br>HP ${c.hp} · Speed ${c.spd} · Crit ${Math.round(c.crit*100)}%</small>${btn("char:"+id,sel?"Selected ✔":own?"Select":"🪙 "+c.cost,sel?"disabled":"")}</div>`}).join("")}</div>`)},
 worlds(){const own=Econ.owned("worlds");return page("Worlds",`<div class="grid big">${Object.entries(WORLDS).map(([id,w])=>{const o=own.includes(id),sel=S.world===id;return `<div class="card ${sel?"sel":""}"><canvas width="420" height="240" data-world="${id}"></canvas><b style="color:${w.a}">${o?"":"🔒 "}${w.name}</b>${btn("world:"+id,sel?"Selected ✔":o?"Select":"💎 "+w.cost,sel?"disabled":"")}</div>`}).join("")}</div>`)},
 skins(){const own=Econ.owned("skins");return page("Skin Collection",`<div class="grid">${Object.entries(SKINS).map(([id,k])=>{const o=own.includes(id),sel=S.skin===id;return `<div class="card ${k.rarity} ${sel?"sel":""}"><canvas width="220" height="140" data-hero="${S.char}|${id}"></canvas><b>${k.name}</b><small>${k.rarity.toUpperCase()}${k.lock?"<br>"+k.lock:""}</small>${btn("skin:"+id,sel?"Equipped ✔":o?"Equip":k.lock?"🔒 Locked":"💎 "+k.cost,sel||(!o&&k.lock)?"disabled":"")}</div>`}).join("")}</div>`)},
 upgrades(){return page("Coin Shop · Permanent Upgrades",`<div class="grid big">${Object.entries(PERMS).map(([id,p])=>{const l=S.perms[id]||0;return `<div class="card"><b>${p.name}</b><small>${p.desc}</small><small>Level ${l}/${p.max}</small>${btn("perm:"+id,l>=p.max?"MAX":"🪙 "+permCost(id,l),l>=p.max||S.coins<permCost(id,l)?"disabled":"")}</div>`}).join("")}</div><p>Gem shop: ${btn("go:worlds","Worlds")} ${btn("go:skins","Skins & cosmetics")}</p>`)},
 stats(){const s=S.stats;return page("Statistics",`<table>${[["Runs",s.runs],["Enemies defeated",s.kills],["Bosses defeated",s.bosses],["Total survival",fmtTime(s.time)],["Coins collected",s.coins],["Damage dealt",s.damage],["Personal best",S.best],["Login streak",Econ.login().streak]].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("")}</table>`)},
-sound(){return page("Sound Settings",`${btn("sfx","Sound effects: "+(S.sfx?"ON":"OFF"))}<br>${btn("music","Music: "+(S.music?"ON":"OFF"))}<br>`)},
+sound(){return page("Settings",`${btn("aim","Auto aim: "+(S.autoAim?"ON":"OFF"))}<br>${btn("sfx","Sound effects: "+(S.sfx?"ON":"OFF"))}<br>${btn("music","Music: "+(S.music?"ON":"OFF"))}<br>${S.creator?"<p class=\"coin\">Creator mode ON: everything unlocked</p>"+btn("creatorOff","Turn off creator mode"):"<p><small>Creator code</small></p><p><input id=\"code\" type=\"password\" autocomplete=\"off\"> "+btn("creator","Unlock")+"</p>"}`)},
 board(){
  if(!Net.ready)return page("Leaderboard",`<p><span class="tag">LOCAL DEMO — NOT A GLOBAL LEADERBOARD</span></p><p>${Net.on?"Server error: "+esc(Net.error):"Online ranking and weekly Gem rewards need Supabase (see SETUP.md)."}</p>${Net.on?btn("reconnect","Retry connection"):""}<table><tr><th>#</th><th>Score</th><th>Time</th><th>Level</th></tr>${S.scores.map((r,i)=>`<tr><td>${i+1}</td><td>${r.score}</td><td>${fmtTime(r.time)}</td><td>${r.level}</td></tr>`).join("")||"<tr><td colspan=4>Play a run first.</td></tr>"}</table>`);
  if(!board)return page("Global Leaderboard",`<p>${boardErr?esc(boardErr):"Loading…"}</p>${btn("go:board","Retry")}`);
@@ -633,13 +657,13 @@ board(){
  const champ=board.weekly[0];
  return page("Global Leaderboard",`<p>Season ends in <b data-cd="week"></b></p><p>👑 This week's leader: <b>${champ?esc(champ.name):"—"}</b></p><p>Playing as <b>${esc(Net.me.name)}</b> ${btn("go:rename","Change name")}</p><h2>This Week</h2>${table(board.weekly,true)}<h2>All-Time</h2>${table(board.alltime,false)}<h2>Previous Seasons</h2>${board.history.map(h=>`<p><b>Week of ${esc(h.season)}</b></p>${table(h.rows,false)}`).join("")||"<p>None finalized yet.</p>"}`)},
 level(){return `<h2>LEVEL ${G.lvl} — Choose an upgrade</h2><div class="grid big">${cards.map((c,i)=>`<div class="card up ${c.rarity||""}" data-a="pick:${i}"><div class="icon">${c.icon}</div><b>${c.name}</b><small>${c.desc}</small><small>${c.rarity==="evo"?"EVOLUTION":(c.rarity||"common").toUpperCase()} · press ${i+1}</small></div>`).join("")}</div>`},
-pause(){return `<h2>PAUSED</h2>${btn("resume","Resume",'class="primary"')}<div class="grid">${btn("start","Restart")}${btn("mute",S.sfx||S.music?"Sound: ON":"Sound: OFF")}${btn("quit","Main Menu")}</div><p><small>Restart or Main Menu ends this run and keeps what you earned.</small></p>`},
+pause(){return `<h2>PAUSED</h2>${btn("resume","Resume",'class="primary"')}<div class="grid">${btn("start","Restart")}${btn("mute",S.sfx||S.music?"Sound: ON":"Sound: OFF")}${btn("aim","Auto aim: "+(S.autoAim?"ON":"OFF"))}${btn("quit","Main Menu")}</div><p><small>Restart or Main Menu ends this run and keeps what you earned.</small></p>`},
 over(){const r=G.result;return `<h2>GAME OVER</h2>${r.newBest?'<p class="coin"><b>★ NEW PERSONAL BEST ★</b></p>':""}<table>${[["Final score",r.score],["Survival time",fmtTime(G.t)],["Level reached",G.lvl],["Enemies defeated",G.kills],["Bosses defeated",G.bosses],["Best combo",G.bestCombo],["Coins earned",G.coins],["Gems earned",G.gems],["Personal best",S.best],["Leaderboard",esc(r.rank)]].map(x=>`<tr><td>${x[0]}</td><td>${x[1]}</td></tr>`).join("")}</table>${wallet()}${btn("start","↻ Restart",'class="primary"')}<div class="grid">${btn("go:daily","Claim challenges")}${btn("go:menu","Main Menu")}</div>`}
 };
 
 function show(v){
  if(v==="menu"&&!S.name)v="welcome";
- const el=$("screen"),playing=state==="play";$("pauseBtn").classList.toggle("hidden",!playing);$("abilityBtn").classList.toggle("hidden",!playing);
+ const el=$("screen"),playing=state==="play";$("pauseBtn").classList.toggle("hidden",!playing);$("abilityBtn").classList.toggle("hidden",!playing);$("aimBtn").classList.toggle("hidden",!playing);
  if(!v){el.classList.add("hidden");return}
  const same=v===view,top=el.scrollTop,typed=same&&$("name")?$("name").value:"";view=v;el.classList.remove("hidden");el.innerHTML=VIEWS[v]();el.scrollTop=same?top:0;tickCountdowns();
  el.querySelectorAll("[data-hero]").forEach(c=>{const[h,k]=c.dataset.hero.split("|"),g=c.getContext("2d");drawHero(g,h,k,c.width/2,c.height/2+8,1.3,-Math.PI/2,1.2)});
@@ -677,11 +701,16 @@ async function act(a){
  if(cmd==="sfx")S.sfx=!S.sfx;
  if(cmd==="music")S.music=!S.music;
  if(cmd==="mute"||cmd==="sfx"||cmd==="music"){save();musicSync();show(view);return}
+ if(cmd==="aim"){toggleAim();show(view);return}
+ if(cmd==="creator"){const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode($("code").value.trim().toUpperCase()));
+  if([...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,"0")).join("")===CREATOR_HASH){S.creator=true;save();reward("ALL UNLOCKED!")}else toast("Wrong code");show(view);return}
+ if(cmd==="creatorOff"){S.creator=false; // fall back to what was really unlocked
+  if(!S.chars.includes(S.char))S.char="vex";if(!Econ.owned("skins").includes(S.skin))S.skin="default";if(!Econ.owned("worlds").includes(S.world))S.world="cyber";save();show(view);return}
  if(busy)return;busy=true; // blocks double-click double claims
  try{
   if(cmd==="claim")reward("💎 +"+await Econ.claimLogin());
   else if(cmd==="chal")reward("💎 +"+await Econ.claimChallenge(+arg));
-  else if(cmd==="char"){const c=CHARS[arg];if(!S.chars.includes(arg)){if(S.coins<c.cost)throw new Error("Not enough Coins");S.coins-=c.cost;S.chars.push(arg);reward(c.name+" unlocked!")}S.char=arg;save();Net.sync()}
+  else if(cmd==="char"){const c=CHARS[arg];if(!S.creator&&!S.chars.includes(arg)){if(S.coins<c.cost)throw new Error("Not enough Coins");S.coins-=c.cost;S.chars.push(arg);reward(c.name+" unlocked!")}S.char=arg;save();Net.sync()}
   else if(cmd==="world"||cmd==="skin"){const kind=cmd+"s",had=Econ.owned(kind).includes(arg);if(await Econ.buy(kind,arg)){if(!had)reward("UNLOCKED!");S[cmd]=arg;save()}}
   else if(cmd==="perm"){const l=S.perms[arg]||0,cost=permCost(arg,l);if(l<PERMS[arg].max&&S.coins>=cost){S.coins-=cost;S.perms[arg]=l+1;save();Net.sync()}}
   else if(cmd==="name")await submitName();
@@ -691,6 +720,7 @@ async function act(a){
 }
 $("screen").addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(b&&!b.disabled)act(b.dataset.a)});
 $("pauseBtn").onclick=pause;
+$("aimBtn").onclick=e=>{toggleAim();e.target.blur()};
 $("abilityBtn").addEventListener("pointerdown",e=>{e.preventDefault();emp()});
 
 /* ================= INPUT ================= */
@@ -700,11 +730,12 @@ addEventListener("keydown",e=>{
  if(e.repeat)return;
  if(e.code==="Escape"||e.code==="KeyP")state==="pause"?resume():pause();
  if(e.code==="Space")emp();
+ if(e.code==="KeyQ"&&state==="play")toggleAim();
  if(state==="level"&&/^(Digit|Numpad)[123]$/.test(e.code))choose(+e.code.slice(-1)-1)});
 addEventListener("keyup",e=>keys[e.code]=false);
-canvas.addEventListener("pointerdown",e=>{if(state!=="play"||joy.on)return;audioInit();joy.on=true;joy.id=e.pointerId;joy.x=e.clientX;joy.y=e.clientY;joy.dx=joy.dy=0;try{canvas.setPointerCapture(e.pointerId)}catch(_){}});
-canvas.addEventListener("pointermove",e=>{if(!joy.on||e.pointerId!==joy.id)return;let dx=(e.clientX-joy.x)/54,dy=(e.clientY-joy.y)/54;const l=Math.hypot(dx,dy);if(l>1){dx/=l;dy/=l}joy.dx=dx;joy.dy=dy});
-for(const ev of["pointerup","pointercancel","lostpointercapture"])canvas.addEventListener(ev,e=>{if(e.pointerId===joy.id)joy.on=false});
+canvas.addEventListener("pointerdown",e=>{if(state==="play"&&joy.on&&e.pointerType==="touch"){aim.id=e.pointerId;aim.x=e.clientX;aim.y=e.clientY}if(state!=="play"||joy.on)return;audioInit();joy.on=true;joy.id=e.pointerId;joy.x=e.clientX;joy.y=e.clientY;joy.dx=joy.dy=0;try{canvas.setPointerCapture(e.pointerId)}catch(_){}});
+canvas.addEventListener("pointermove",e=>{if(e.pointerType==="mouse"){aim.mouse=true;aim.x=e.clientX;aim.y=e.clientY}else{aim.mouse=false;if(e.pointerId===aim.id){aim.x=e.clientX;aim.y=e.clientY}}if(!joy.on||e.pointerId!==joy.id)return;let dx=(e.clientX-joy.x)/54,dy=(e.clientY-joy.y)/54;const l=Math.hypot(dx,dy);if(l>1){dx/=l;dy/=l}joy.dx=dx;joy.dy=dy});
+for(const ev of["pointerup","pointercancel","lostpointercapture"])canvas.addEventListener(ev,e=>{if(e.pointerId===joy.id)joy.on=false;if(e.pointerId===aim.id)aim.id=null});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)pause();musicSync()});
 addEventListener("blur",()=>{pause();for(const k in keys)keys[k]=false});
 
@@ -714,6 +745,10 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(state==="
 show("menu");requestAnimationFrame(frame);
 for(const ev of["pointerup","keydown"])addEventListener(ev,unlockMusic,true);
 setInterval(musicSync,120);
+// Point a newcomer at START after 5 idle seconds on the main menu.
+let lastInput=Date.now();
+for(const ev of["pointerdown","pointermove","keydown"])addEventListener(ev,()=>lastInput=Date.now(),true);
+setInterval(()=>{const b=$("screen").querySelector('[data-a="start"]');if(b&&view==="menu")b.classList.toggle("nudge",Date.now()-lastInput>5000)},500);
 Net.connect().then(()=>{if(state==="menu")show(view)});
 if(USE_PLAYGAMA){const s=document.createElement("script");s.src="https://bridge.playgama.com/v1/stable/playgama-bridge.js";
  s.onload=()=>bridge.initialize().then(()=>bridge.platform.sendMessage("game_ready")).catch(e=>console.warn("Playgama:",e));
