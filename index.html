@@ -404,7 +404,7 @@ function addEnemy(type,x,y,elite){
 function burst(x,y,col,n,sp=180){for(let i=0;i<n&&G.fx.length<450;i++){const a=rand(0,TAU),v=rand(30,sp);G.fx.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:rand(.2,.6),col,s:rand(2,4)})}}
 function text(x,y,s,col,size=14){if(G.texts.length<60)G.texts.push({x,y,s,col,size,life:.7})}
 function damage(e,amt,silent){
- if(e.hp<=0||(e.boss&&(e.boss.intro>0||e.boss.trans>0)))return;const crit=Math.random()<G.crit,d=amt*G.dmg*aimBonus()*(crit?2:1);G.damage+=Math.min(d,e.hp);e.hp-=d;e.hit=.08;
+ if(e.hp<=0||(e.boss&&(e.boss.intro>0||e.boss.trans>0)))return;const crit=Math.random()<G.crit,d=amt*G.dmg*aimBonus()*(crit?2:1);const dd=e.boss&&!e.boss.rage?Math.min(d,Math.max(0,e.hp-e.max*.3)):d;G.damage+=Math.min(dd,e.hp);e.hp-=dd;e.hit=.08;
  if(!silent){text(e.x+rand(-8,8),e.y-e.r,Math.round(d),crit?"#ffd84d":"#fff",crit?20:13);sfx("hit")}
  if(e.hp<=0)kill(e)}
 function drop(x,y,kind,val){if(G.drops.length>350){const o=G.drops.find(d=>d.kind===kind);if(o){o.val+=val;return}}G.drops.push({x,y,kind,val,pull:false})}
@@ -602,7 +602,7 @@ function drawGuide(t){
 function bar(x,y,w,h,f,col){ctx.fillStyle="#000a";ctx.fillRect(x,y,w,h);ctx.fillStyle=col;ctx.fillRect(x,y,w*clamp(f,0,1),h);ctx.strokeStyle="#ffffff55";ctx.lineWidth=1;ctx.strokeRect(x,y,w,h)}
 function hud(t){
  const txt=(s,x,y,col="#fff",size=14,al="left")=>{ctx.font="bold "+size+"px system-ui";ctx.textAlign=al;ctx.fillStyle="#000b";ctx.fillText(s,x+1,y+1);ctx.fillStyle=col;ctx.fillText(s,x,y)};
- if(G.flash>0){ctx.fillStyle="rgba(255,0,60,"+G.flash*.6+")";ctx.fillRect(0,0,W,H)}
+ if(G.flash<=0)G.flashW=0;if(G.flash>0){ctx.fillStyle=(G.flashW?"rgba(255,255,255,":"rgba(255,0,60,")+G.flash*.6+")";ctx.fillRect(0,0,W,H)}
  if(G.hp<G.maxHp*.3){ctx.strokeStyle="rgba(255,0,60,"+(.4+.3*Math.sin(t*7))+")";ctx.lineWidth=14;ctx.strokeRect(0,0,W,H)}
  bar(0,0,W,8,G.xp/G.need,"#4dffd2");
  const bw=Math.min(220,W*.42);bar(10,16,bw,16,G.hp/G.maxHp,"#ff3b6b");txt(Math.ceil(G.hp)+"/"+Math.round(G.maxHp),16,29,"#fff",12);
@@ -680,9 +680,9 @@ function startBoss(){
  for(const e of G.enemies)burst(e.x,e.y,e.col,6,200);
  G.enemies.length=0;G.foes.length=0;G.shots.length=0;G.haz.length=0;
  G.arena={x:G.px,y:G.py,r:clamp(Math.min(W,H)/zoom*.8,360,560)};G.arenaBoss=kind;
- const hp=1000*Math.pow(1.35,n-1),a=rand(0,TAU),A=G.arena;
- const e={type:"boss",x:A.x+Math.cos(a)*A.r*.55,y:A.y+Math.sin(a)*A.r*.55,hp,max:hp,spd:Math.min(170,50+n*4),dmg:20+n*3,r:60,col:d.col,n:8,xp:60,hit:0,orb:0,
-  boss:{kind,idx:n,look:d.look,name:d.name+(mk?" MK "+(mk+1):""),acc:d.acc,intro:3.4,intro0:3.4,trans:0,phase:0,cd:1.2,ai:0,mode:0,t:0,wind:0,dx:0,dy:0,spiral:0,sc:0,arms:2,flash:0,pull:0}};
+ const hp=1300*Math.pow(1.38,n-1),a=rand(0,TAU),A=G.arena;
+ const e={type:"boss",x:A.x+Math.cos(a)*A.r*.55,y:A.y+Math.sin(a)*A.r*.55,hp,max:hp,spd:Math.min(170,50+n*4),dmg:25+n*3.5,r:60,col:d.col,n:8,xp:60,hit:0,orb:0,
+  boss:{kind,idx:n,look:d.look,name:d.name+(mk?" MK "+(mk+1):""),acc:d.acc,intro:3.4,intro0:3.4,trans:0,phase:0,cd:1.2,ai:0,mode:0,t:0,wind:0,dx:0,dy:0,spiral:0,sc:0,arms:2,flash:0,pull:0,rage:0,healT:0,ls:2}};
  G.enemies.push(e);G.fight={n,vic:false};
  G.banner="";G.bannerT=0;G.shake=18;sfx("boss");
  for(const k of[.4,.7,1])G.fx.push({x:e.x,y:e.y,ring:260*k,life:.6+k*.4,col:d.col})}
@@ -727,29 +727,31 @@ function bossAttack(e,spec){
  else if(name==="charge"){b.wind=.85;b.dx=Math.cos(a);b.dy=Math.sin(a)}
  else if(name==="spiral"){b.spiral=2.4;b.arms=v1||2;b.sc=0}
  else if(name==="pull"){b.pull=2.4}
- b.cd=(({spiral:3.2,charge:2.2,beam:2.6,rain:2.6,slam:2.4,wall:2.6,mines:3,sweep:1.2+v1*.11,cross:2.4,teleport:2.4,homing:2.3,pull:3.2,gapring:2.1})[name]||1.9)*[1,.85,.7][b.phase]/(1+.06*(b.idx-1))}
+ b.cd=(({spiral:3.2,charge:2.2,beam:2.6,rain:2.6,slam:2.4,wall:2.6,mines:3,sweep:1.2+v1*.11,cross:2.4,teleport:2.4,homing:2.3,pull:3.2,gapring:2.1})[name]||1.9)*[1,.8,.6][b.phase]*(b.rage?.8:1)/(1+.07*(b.idx-1))}
 
 function bossAI(e,dt,a,dist){
  const b=e.boss;if(b.flash>0)b.flash-=dt;
  if(b.intro>0){b.intro-=dt;if(b.intro0-b.intro<1.7)G.shake=Math.max(G.shake,5);if(b.intro<=0){G.banner="FIGHT!";G.bannerT=1;G.shake=12}return}
- const ratio=e.hp/e.max,ph=ratio>.66?0:ratio>.33?1:2;
- if(ph>b.phase){b.phase=ph;b.trans=1.3;b.wind=0;b.mode=0;b.spiral=0;b.pull=0;G.haz.length=0;G.foes.length=0;G.banner="PHASE "+(ph+1);G.bannerT=1.6;G.shake=16;sfx("boss");
+ const ratio=e.hp/e.max,ph=b.rage?2:ratio>.66?0:ratio>.33?1:2;
+ if(ph>b.phase){b.phase=ph;b.trans=1.3;b.wind=0;b.mode=0;b.spiral=0;b.pull=0;G.haz.length=0;G.foes.length=0;G.banner=ph===2?"ENRAGED! HEALTH RESTORED":"PHASE "+(ph+1);G.bannerT=2;G.shake=16;sfx("boss");
+  if(ph===2){b.rage=1;b.healT=2.2;b.trans=2.2;G.flash=.9;G.hp=Math.min(G.maxHp,G.hp+G.maxHp*.35);text(G.px,G.py-30,"+HEAL","#6dff9c",18)}
   for(const k of[.5,1])G.fx.push({x:e.x,y:e.y,ring:300*k,life:.5+k*.3,col:b.acc});burst(e.x,e.y,b.acc,50,420);b.cd=1.4;return}
- if(b.trans>0){b.trans-=dt;return}
+ if(b.trans>0){b.trans-=dt;if(b.healT>0){b.healT-=dt;e.hp=Math.min(e.max,e.hp+e.max*dt/2.2)}return}
  if(b.mode===1){e.x+=b.dx*680*dt;e.y+=b.dy*680*dt;b.t-=dt;if(b.t<=0)b.mode=0;clampArena(e);return}
  if(b.wind>0){b.wind-=dt;if(b.wind<=0){b.mode=1;b.t=.55}return}
  if(b.pull>0){b.pull-=dt;const d2=Math.max(80,dist);G.px+=(e.x-G.px)/d2*120*dt;G.py+=(e.y-G.py)/d2*120*dt}
  if(b.spiral>0){b.spiral-=dt;b.sc-=dt;if(b.sc<=0){b.sc=.1;const o=G.t*2.2;for(let i=0;i<b.arms;i++)shootFoe(e.x,e.y,o+i/b.arms*TAU,175+b.idx*5,e.dmg*.4,e.col)}}
- const sp=e.spd*(1+ph*.25);
+ const sp=e.spd*(1+ph*.25)*(b.rage?1.3:1);
+ if(ph>=1){b.ls-=dt;if(b.ls<=0){b.ls=b.rage?.9:1.6;shootFoe(e.x,e.y,a+rand(-.12,.12),230,e.dmg*.22,e.col)}}
  if(dist>210){e.x+=Math.cos(a)*sp*dt;e.y+=Math.sin(a)*sp*dt}else{e.x+=Math.cos(a+1.57)*sp*.5*dt;e.y+=Math.sin(a+1.57)*sp*.5*dt}
  clampArena(e);
  b.cd-=dt;if(b.cd<=0&&b.spiral<=0&&b.pull<=0){const list=PATTERNS[b.kind][b.phase];bossAttack(e,list[b.ai++%list.length])}}
 
-function fanfare(){if(!S.sfx||!AC)return;[[523,0],[659,.14],[784,.28],[1047,.42],[784,.62],[1047,.76],[1319,.9]].forEach(([f,t])=>setTimeout(()=>tone(f,.28,"triangle",.09),t*1000))}
+function fanfare(){if(!S.sfx||!AC)return;[[523,0],[659,.14],[784,.28],[1047,.42],[784,.62],[1047,.76],[1319,.9],[1047,1.1],[1319,1.25],[1568,1.4],[2093,1.6]].forEach(([f,t])=>setTimeout(()=>tone(f,.28,"triangle",.09),t*1000))}
 function bossDefeated(e){
- const n=e.boss.idx,g=G;G.bosses++;G.fight.vic=true;G.victoryT=3.4;G.slowT=1.4;G.haz.length=0;G.foes.length=0;G.shots.length=0;
- G.banner="★ VICTORY ★";G.bannerT=3;G.shake=26;G.inv=Math.max(G.inv,4);
- for(let i=0;i<6;i++){const a=i/6*TAU,r=rand(0,40);setTimeout(()=>{if(G===g&&!g.ended)burst(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r,i%2?e.col:e.boss.acc,40,500)},i*180)}
+ const n=e.boss.idx,g=G;G.bosses++;G.fight.vic=true;G.victoryT=4.2;G.slowT=2.4;G.flash=1;G.flashW=1;G.haz.length=0;G.foes.length=0;G.shots.length=0;
+ G.banner="★ "+e.boss.name+" DEFEATED ★";G.bannerT=4;G.shake=30;G.inv=Math.max(G.inv,4);
+ for(let i=0;i<14;i++){const a=i/14*TAU*2,r=rand(0,70);setTimeout(()=>{if(G===g&&!g.ended){burst(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r,i%2?e.col:e.boss.acc,40,520);G.shake=Math.max(G.shake,14);sfx("boom")}},i*210)}
  for(const k of[.4,.7,1,1.4])G.fx.push({x:e.x,y:e.y,ring:340*k,life:.5+k*.5,col:k>1?"#fff":e.boss.acc});
  for(let i=0;i<25;i++)drop(e.x+rand(-80,80),e.y+rand(-80,80),"coin",3+n);
  drop(e.x,e.y,"heal",Math.round(G.maxHp*.5));fanfare();bossReward(n)}
@@ -863,9 +865,9 @@ function bossBar(txt){
    ctx.globalAlpha=on?1:.35;txt("⚠ WARNING ⚠",W/2,H*.5,"#ff3b3b",Math.min(54,W/9),"center");txt("BOSS APPROACHING",W/2,H*.5+34,"#fff",Math.min(18,W/22),"center");ctx.restore()}
   else{const k=clamp((el-1.7)/.5,0,1);ctx.save();ctx.globalAlpha=k*Math.min(1,b.intro*2);ctx.shadowColor=e.col;ctx.shadowBlur=30;
    txt(b.name,W/2,H*.44+(1-k)*50,e.col,Math.min(64,W/(b.name.length*.62)),"center");txt("BOSS "+b.idx+" · LEVEL "+b.idx*5,W/2,H*.44+36,"#fff",Math.min(18,W/22),"center");ctx.restore()}}
- ctx.fillStyle="#000b";ctx.fillRect(x-3,y-3,w+6,h+6);ctx.fillStyle=b.phase===2?"#ff3b3b":e.col;ctx.fillRect(x,y,w*f,h);
+ ctx.fillStyle="#000b";ctx.fillRect(x-3,y-3,w+6,h+6);ctx.fillStyle=b.phase===2?(Math.sin(G.t*10)>0?"#ff3b3b":"#ff8a3b"):e.col;ctx.fillRect(x,y,w*f,h);
  ctx.strokeStyle="#ffffffaa";ctx.lineWidth=2;ctx.strokeRect(x,y,w,h);ctx.fillStyle="#fff";for(const m of[.33,.66])ctx.fillRect(x+w*m-1,y,2,h);
- txt(b.name+"  "+Math.ceil(f*100)+"%",W/2,y+16,"#fff",13,"center");txt("PHASE "+(b.phase+1)+" / 3",W/2,y+h+16,b.acc,11,"center")}
+ txt(b.name+"  "+Math.ceil(f*100)+"%",W/2,y+16,"#fff",13,"center");txt(b.rage?"PHASE 3 / 3 · ENRAGED":"PHASE "+(b.phase+1)+" / 3",W/2,y+h+16,b.acc,11,"center")}
 </script>
 <script>
 "use strict";
