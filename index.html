@@ -166,7 +166,7 @@ function rollDay(){const d=dayNum();if(d>S.daily.day){S.daily={day:d,prog:{},cla
 let AC=null,musicTimer=null,step=0,lastSfx={};
 function audioInit(){if(!AC){const C=window.AudioContext||window.webkitAudioContext;if(C)AC=new C()}if(AC&&AC.state==="suspended")AC.resume();musicSync()}
 function tone(f,dur,type="square",vol=.05,slide=0){if(!AC)return;const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+dur);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+dur)}
-const SFX={shoot:[520,.07,"square",.018,-300],hit:[180,.06,"sawtooth",.025,-90],gem:[880,.07,"sine",.04,500],coin:[1200,.08,"triangle",.04,300],hurt:[120,.25,"sawtooth",.09,-70],boom:[90,.35,"sawtooth",.09,-60],level:[440,.4,"triangle",.08,700],boss:[70,1.1,"sawtooth",.12,40],win:[660,.6,"sine",.09,660]};
+const SFX={shoot:[900,.06,"square",.075,-650],plasma:[300,.16,"sawtooth",.09,-190],zap:[1500,.14,"triangle",.08,-1100],pulse:[120,.3,"sine",.16,-60],hit:[180,.06,"sawtooth",.04,-90],gem:[880,.07,"sine",.04,500],coin:[1200,.08,"triangle",.04,300],hurt:[120,.25,"sawtooth",.09,-70],boom:[90,.35,"sawtooth",.09,-60],level:[440,.4,"triangle",.08,700],boss:[70,1.1,"sawtooth",.12,40],win:[660,.6,"sine",.09,660]};
 function sfx(n){if(!S.sfx||!AC)return;const t=performance.now();if(t-(lastSfx[n]||0)<60)return;lastSfx[n]=t;tone(...SFX[n])}
 const songs={},VOL=.8;let unlocked=false;
 function getSong(k){
@@ -439,13 +439,13 @@ function fireWeapons(dt){
    w.cd=ev?.26:.48;sfx("shoot")}
   else if(id==="nova"){const rad=(ev?230:100+L*16)*R;if(!nearest(G.px,G.py,rad+40))continue;G.fx.push({x:G.px,y:G.py,ring:rad,life:.35,col:ev?"#ff4ad8":"#ff8a3d"});
    for(const e of G.enemies.slice())if((e.x-G.px)**2+(e.y-G.py)**2<(rad+e.r)**2){damage(e,(14+L*8)*(ev?1.6:1)*(1+.25*G.count))}
-   if(ev)G.hp=Math.min(G.maxHp,G.hp+3);w.cd=1.9-L*.12}
+   if(ev)G.hp=Math.min(G.maxHp,G.hp+3);w.cd=1.9-L*.12;sfx("pulse")}
   else if(id==="rocket"){const t=S.autoAim?nearest(G.px,G.py,480*R):S.assist?coneTarget(aimAngle(),480*R,.7):null;if(S.autoAim&&!t)continue;const n=1+G.count+(L>=4);
    for(let i=0;i<n;i++){const a=(t?Math.atan2(t.y-G.py,t.x-G.px):aimAngle())+(i-(n-1)/2)*.45;G.shots.push({x:G.px,y:G.py,vx:Math.cos(a)*330,vy:Math.sin(a)*330,life:1.8,dmg:22+L*9,pierce:0,r:8,col:"#ffb12b",boom:(65+L*9)*R,cluster:ev,homing:S.autoAim,hit:new Set()})}
-   w.cd=1.7-L*.1}
+   w.cd=1.7-L*.1;sfx("plasma")}
   else if(id==="chain"){let t=S.autoAim?nearest(G.px,G.py,360*R):coneTarget(aimAngle(),360*R,S.assist?.7:.5);if(!t)continue;let x=G.px,y=G.py;const seen=new Set(),jumps=(ev?11:2+L)+G.count*2;
    for(let i=0;i<jumps&&t;i++){seen.add(t);G.fx.push({x,y,x2:t.x,y2:t.y,life:.18,col:ev?"#ff4ad8":"#6dff9c",laser:true});x=t.x;y=t.y;damage(t,13+L*6);t=nearest(x,y,190*R,seen)}
-   w.cd=ev?.6:1.2;sfx("shoot")}
+   w.cd=ev?.6:1.2;sfx("zap")}
  }
 }
 const STUN_TIME=3;
