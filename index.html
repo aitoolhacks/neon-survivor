@@ -142,7 +142,7 @@ const challenges=(d=dayNum())=>CH_POOL.map((p,i)=>{const c=p[(d+i)%p.length];ret
 const SAVE_KEY="neonSurvivor_v1";
 const defaults=()=>({coins:0,gems:0,perms:{},chars:["vex"],char:"vex",skins:["default"],skin:"default",worlds:["cyber"],world:"cyber",
  best:0,stats:{runs:0,kills:0,bosses:0,time:0,coins:0,damage:0},login:{day:-9,streak:0},spin:{day:-9,history:[]},
- daily:{day:0,prog:{},claimed:[]},boss:{day:0,gems:0},sfx:true,music:true,autoAim:true,assist:false,creator:false,scores:[],name:""});
+ daily:{day:0,prog:{},claimed:[]},boss:{day:0,gems:0},sfx:true,music:true,gfx:"auto",autoAim:true,assist:false,creator:false,scores:[],name:""});
 let S=defaults();
 /* Old or damaged saves (e.g. from an earlier version of the game) must never crash the game:
    anything with the wrong type or an unknown id falls back to its default. */
@@ -164,9 +164,9 @@ function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(S))}catch(e){}}
 function rollDay(){const d=dayNum();if(d>S.daily.day){S.daily={day:d,prog:{},claimed:[]};save()}if(d>S.boss.day){S.boss={day:d,gems:0};save()}}
 
 /* ================= AUDIO ================= */
-let AC=null,musicTimer=null,step=0,lastSfx={};
+let VMD=null,AC=null,musicTimer=null,step=0,lastSfx={};
 function audioInit(){if(!AC){const C=window.AudioContext||window.webkitAudioContext;if(C)AC=new C()}if(AC&&AC.state==="suspended")AC.resume();musicSync()}
-function tone(f,dur,type="square",vol=.05,slide=0){if(!AC)return;const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+dur);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+dur)}
+function tone(f,dur,type="square",vol=.05,slide=0){if(!AC)return;const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+dur);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(AC.destination);if(VMD)g.connect(VMD);o.start(t);o.stop(t+dur)}
 const SFX={shoot:[900,.06,"square",.075,-650],plasma:[300,.16,"sawtooth",.09,-190],zap:[1500,.14,"triangle",.08,-1100],pulse:[120,.3,"sine",.16,-60],hit:[180,.06,"sawtooth",.04,-90],gem:[880,.07,"sine",.04,500],coin:[1200,.08,"triangle",.04,300],hurt:[120,.25,"sawtooth",.09,-70],boom:[90,.35,"sawtooth",.09,-60],level:[440,.4,"triangle",.08,700],boss:[70,1.1,"sawtooth",.12,40],win:[660,.6,"sine",.09,660]};
 function sfx(n){if(!S.sfx||!AC)return;const t=performance.now();if(t-(lastSfx[n]||0)<60)return;lastSfx[n]=t;tone(...SFX[n])}
 const songs={},VOL=.8;let unlocked=false;
@@ -360,9 +360,16 @@ const Econ={
 
 /* ================= GAME ================= */
 const canvas=$("game"),ctx=canvas.getContext("2d");
+/* Graphics quality: "auto" watches the frame rate and turns glow/resolution down on slow phones. */
+const Q={lite:0,dpr:1.5,slow:0,ema:16};
+(function(){const d=Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype,"shadowBlur");
+ Object.defineProperty(ctx,"shadowBlur",{get(){return d.get.call(ctx)},set(v){d.set.call(ctx,Q.lite?0:v)},configurable:true})})();
+function applyGfx(){const m=S.gfx||"auto";Q.lite=m==="low"?1:m==="high"?0:Q.lite;Q.dpr=m==="high"?2:m==="low"?1:(Q.lite>1?1:1.5);resize()}
+function gfxWatch(dt){if((S.gfx||"auto")!=="auto"||state!=="play")return;Q.ema+=(dt-Q.ema)*.05;
+ if(Q.ema>.024){Q.slow+=dt;if(Q.slow>2.5&&Q.lite<2){Q.lite++;Q.slow=0;Q.ema=.016;applyGfx();toast(Q.lite===1?"Auto graphics: glow reduced":"Auto graphics: low resolution")}}else Q.slow=Math.max(0,Q.slow-dt)}
 let W=0,H=0,DPR=1,zoom=1;
-function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;canvas.width=W*DPR;canvas.height=H*DPR;zoom=clamp(Math.min(W,H)/620,.65,1.2)}
-addEventListener("resize",resize);resize();
+function resize(){DPR=Math.min(Q.dpr,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;if(typeof VM!=="undefined"&&VM.on&&VM.vert&&W>H*.6)W=Math.round(H*9/16);canvas.style.width=W<innerWidth?W+"px":"";canvas.style.left=W<innerWidth?Math.round((innerWidth-W)/2)+"px":"";canvas.width=W*DPR;canvas.height=H*DPR;zoom=clamp(Math.min(W,H)/620,.65,1.2)}
+addEventListener("resize",resize);applyGfx();
 const parts=makeParts();
 let G=null,state="menu"; // menu | play | pause | level | over
 const WEAPONS={
@@ -421,10 +428,11 @@ function kill(e){
  if(e.type==="splitter"&&G.enemies.length<200)for(const s of[-1,1]){const c=addEnemy("dart",e.x+s*16,e.y);c.r=9}
 }
 function bossReward(idx){
+ if(G.bot)return;
  const g=G,p=Promise.resolve(g.runP).then(()=>Econ.bossReward(g.run,idx)).then(n=>{if(n>0){g.gems+=n;reward("💎 +"+n+" GEMS")}else toast(Net.ready?"No boss Gems (run unranked or daily cap reached)":"Daily boss Gem cap reached")}).catch(e=>toast("Boss reward failed: "+e.message));
  g.claims.push(p)}
 function hurt(d){
- if(G.inv>0)return;if(G.pw.shield>0){G.inv=.4;burst(G.px,G.py,"#7dff9a",10,200);sfx("hit");return}G.hp-=d;G.inv=.6;G.shake=Math.min(18,G.shake+7);G.flash=.35;G.combo=0;sfx("hurt");
+ if(G.inv>0)return;if(G.bot&&VM.safe){G.inv=.25;burst(G.px,G.py,"#7dff9a",6,160);return}if(G.pw.shield>0){G.inv=.4;burst(G.px,G.py,"#7dff9a",10,200);sfx("hit");return}G.hp-=d;G.inv=.6;G.shake=Math.min(18,G.shake+7);G.flash=.35;G.combo=0;sfx("hurt");
  if(G.hp<=0){if(G.revive>0){G.revive--;G.hp=G.maxHp/2;G.inv=2.5;G.banner="SECOND CHANCE";G.bannerT=2;for(const e of G.enemies.slice())if(!e.boss)damage(e,500,true)}else endRun()}}
 
 function nearest(x,y,max,skip){let best=null,bd=max*max;for(const e of G.enemies){if(e.hp<=0||(skip&&skip.has(e)))continue;const d=(e.x-x)**2+(e.y-y)**2;if(d<bd){bd=d;best=e}}return best}
@@ -478,7 +486,7 @@ function update(dt){
  G.t+=dt;G.inv-=dt;G.empCd-=dt;G.shake*=Math.pow(.02,dt);G.flash-=dt;G.bannerT-=dt;G.comboT-=dt;if(G.comboT<=0)G.combo=0;
  G.hp=Math.min(G.maxHp,G.hp+G.regen*dt);
  let mx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0),my=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
- if(joy.on){mx=joy.dx;my=joy.dy}const len=Math.hypot(mx,my);G.thr+=((len>.05?1:.2)-G.thr)*Math.min(1,dt*8);G.idle=len>.05?0:G.idle+dt;if(len>.05){G.moved=true;const k=G.spd*dt/Math.max(1,len);G.px+=mx*k;G.py+=my*k;G.face=Math.atan2(my,mx)}obsPush(G,13);
+ if(joy.on){mx=joy.dx;my=joy.dy}if(G.bot){const bv=botSteer(dt);mx=bv.x;my=bv.y}const len=Math.hypot(mx,my);G.thr+=((len>.05?1:.2)-G.thr)*Math.min(1,dt*8);G.idle=len>.05?0:G.idle+dt;if(len>.05){G.moved=true;const k=G.spd*dt/Math.max(1,len);G.px+=mx*k;G.py+=my*k;G.face=Math.atan2(my,mx)}obsPush(G,13);
  // waves
  if(!G.fight)G.spawnT-=dt;if(G.spawnT<=0&&!G.fight){const wave=1+Math.floor(G.t/30);G.spawnT=Math.max(.22,(1.1-G.t/300)/(1+G.diff*.5));
   const pool=["drone","drone","dart"];if(G.t>40)pool.push("splitter","dart");if(G.t>70)pool.push("shooter");if(G.t>100)pool.push("tank","bomber");if(G.t>20)pool.push("drifter","drifter");
@@ -548,7 +556,7 @@ function choose(i){if(state!=="level"||!cards[i])return;applyCard(cards[i]);stat
 
 /* ================= END OF RUN ================= */
 function endRun(){
- if(G.ended)return;G.ended=true;G.hp=0;state="over";const g=G,sc=score(g),t=Math.floor(g.t);rollDay();
+ if(G.ended)return;G.ended=true;G.hp=0;state="over";if(G.bot){botOver();return}const g=G,sc=score(g),t=Math.floor(g.t);rollDay();
  const newBest=sc>S.best;S.best=Math.max(S.best,sc);S.coins+=g.coins;
  const st=S.stats;st.runs++;st.kills+=g.kills;st.bosses+=g.bosses;st.time+=t;st.coins+=g.coins;st.damage+=Math.round(g.damage);
  if(st.bosses>=10&&!S.skins.includes("slayer")){S.skins.push("slayer");toast("Skin unlocked: Boss Slayer Horns")}
@@ -599,6 +607,7 @@ function draw(){
  ctx.restore();hud(t)}
 /* Shown to anyone who has not moved yet, or who stops for 4 seconds. */
 function drawGuide(t){
+ if(G.bot&&VM.clean)return;
  const touch=matchMedia("(pointer:coarse)").matches,x=W/2,y=H*.72,a=t*3.2;ctx.save();ctx.textAlign="center";
  ctx.fillStyle="#000a";ctx.beginPath();ctx.arc(x,y,62,0,TAU);ctx.fill();ctx.strokeStyle="#5ff";ctx.lineWidth=3;ctx.setLineDash([10,8]);ctx.beginPath();ctx.arc(x,y,44,0,TAU);ctx.stroke();ctx.setLineDash([]);
  ctx.font="36px system-ui";ctx.fillStyle="#fff";ctx.fillText(touch?"👆":"⌨",x+(touch?Math.cos(a)*40:0),y+(touch?Math.sin(a)*40+22:12));
@@ -607,7 +616,7 @@ function drawGuide(t){
 function bar(x,y,w,h,f,col){ctx.fillStyle="#000a";ctx.fillRect(x,y,w,h);ctx.fillStyle=col;ctx.fillRect(x,y,w*clamp(f,0,1),h);ctx.strokeStyle="#ffffff55";ctx.lineWidth=1;ctx.strokeRect(x,y,w,h)}
 function hud(t){
  const txt=(s,x,y,col="#fff",size=14,al="left")=>{ctx.font="bold "+size+"px system-ui";ctx.textAlign=al;ctx.fillStyle="#000b";ctx.fillText(s,x+1,y+1);ctx.fillStyle=col;ctx.fillText(s,x,y)};
- drawPowerHud(t);if(G.pw.freeze>0){ctx.fillStyle="rgba(150,220,255,"+(.08+.04*Math.sin(t*5))+")";ctx.fillRect(0,0,W,H)}
+ drawPowerHud(t);drawVideoOverlay(t);if(G.pw.freeze>0){ctx.fillStyle="rgba(150,220,255,"+(.08+.04*Math.sin(t*5))+")";ctx.fillRect(0,0,W,H)}
  if(G.flash<=0)G.flashW=0;if(G.flash>0){ctx.fillStyle=(G.flashW?"rgba(255,255,255,":"rgba(255,0,60,")+G.flash*.6+")";ctx.fillRect(0,0,W,H)}
  if(G.hp<G.maxHp*.3){ctx.strokeStyle="rgba(255,0,60,"+(.4+.3*Math.sin(t*7))+")";ctx.lineWidth=14;ctx.strokeRect(0,0,W,H)}
  bar(0,0,W,8,G.xp/G.need,"#4dffd2");
@@ -882,7 +891,7 @@ function bossBar(txt){
    Phone:   left thumb moves, right thumb aims (two sticks); a rotate prompt in portrait. */
 const coarse=()=>matchMedia("(pointer:coarse)").matches;
 function drawControls(t){
- if(state!=="play")return;
+ if(state!=="play"||(G.bot&&VM.clean))return;
  ctx.save();
  if(!S.autoAim){ // long dashed aim line that fades out, with a reticle
   const a=aimAngle(),x=W/2,y=H/2,L=Math.max(W,H)*.8,c=Math.cos(a),s=Math.sin(a),g=ctx.createLinearGradient(x+c*30,y+s*30,x+c*L,y+s*L);
@@ -946,7 +955,7 @@ function drawShots(t){
 const OCELL=560,omap=new Map();
 function ohash(a,b,c){let n=Math.imul(a|0,374761393)^Math.imul(b|0,668265263)^Math.imul(c|0,-1640531535)^Math.imul(G.oseed|0,1013904223);n^=n>>>16;n=Math.imul(n,2246822507);n^=n>>>13;n=Math.imul(n,3266489909);n^=n>>>16;n=Math.imul(n^(n>>>15),2654435761);n^=n>>>13;return (n>>>0)/4294967296}
 function obstacleAt(ix,iy){
- const k=ix+","+iy;let o=omap.get(k);if(o!==undefined)return o;o=null;
+ const k=(ix+8192)*16384+(iy+8192);let o=omap.get(k);if(o!==undefined)return o;o=null;
  if(ohash(ix,iy,1)<.45){const x=(ix+.12+.76*ohash(ix,iy,2))*OCELL,y=(iy+.12+.76*ohash(ix,iy,3))*OCELL,r=28+ohash(ix,iy,4)*38;
   if(Math.hypot(x,y)>380){const n=7+Math.floor(ohash(ix,iy,5)*3),kr=ohash(ix,iy,8),kind=kr<.5?"rock":kr<.78?"spike":"bomb";
    o={x,y,r:kind==="bomb"?Math.min(r,46):r,kind,dead:false,pts:Array.from({length:n},(_,i)=>.78+.3*ohash(ix,iy,10+i)),rot:ohash(ix,iy,6)*TAU}}}
@@ -1041,7 +1050,7 @@ welcome(){return `<h1>NEON<br>SURVIVOR</h1><h2>Choose your name</h2>${nameBox(""
 rename(){return page("Change Name",`<p>Current name: <b>${esc(S.name)}</b></p><p class="coin">⚠ Changing your name costs ${NAME_COST} Gems.</p>${nameBox("","Change for 💎 "+NAME_COST)}`)},
 menu(){const L=Econ.login(),ready=Econ.chalState().filter(c=>c.done&&!c.claimed).length;
  return `<h1>NEON<br>SURVIVOR</h1>${wallet()}<p>👤 <b>${esc(S.name)}</b></p><p>${CHARS[S.char].name} · ${WORLDS[S.world].name} · Best ${S.best}</p>${btn("start","▶ START GAME",'class="primary"')}<div class="grid">
- ${[["daily","🎯 Daily Challenge"+(ready?" ("+ready+"!)":"")],["login","📅 Daily Login"+(L.claimed?"":" •")],["spin","🎡 Lucky Spin"+(Econ.spinUsed()?"":" •")],["chars","🧬 Characters"],["worlds","🌍 Worlds"],["skins","✨ Skins"],["upgrades","⬆ Upgrades"],["board","🏆 Global Leaderboard"],["stats","📊 Statistics"],["sound","⚙ Settings"],["rename","✏ Change Name"]].map(([v,l])=>btn("go:"+v,l)).join("")}</div>`},
+ ${[["daily","🎯 Daily Challenge"+(ready?" ("+ready+"!)":"")],["login","📅 Daily Login"+(L.claimed?"":" •")],["spin","🎡 Lucky Spin"+(Econ.spinUsed()?"":" •")],["chars","🧬 Characters"],["worlds","🌍 Worlds"],["skins","✨ Skins"],["upgrades","⬆ Upgrades"],["board","🏆 Global Leaderboard"],["stats","📊 Statistics"],["sound","⚙ Settings"],["rename","✏ Change Name"],...(S.creator?[["video","🎬 Video Mode"]]:[])].map(([v,l])=>btn("go:"+v,l)).join("")}</div>`},
 daily(){return page("Daily Challenges",`<p>New challenges in <b data-cd="day"></b> (00:00 UTC)</p><div class="grid big">${Econ.chalState().map(c=>`<div class="card"><b>${c.text}</b><progress max="${c.goal}" value="${c.value}"></progress><small>${c.value} / ${c.goal}</small><span class="gem">💎 ${c.gems}</span>${btn("chal:"+c.i,c.claimed?"Claimed ✔":"Claim",c.done&&!c.claimed?"":"disabled")}</div>`).join("")}</div>`)},
 login(){const L=Econ.login(),done=L.claimed?(L.streak-1)%7+1:L.next;
  return page("Daily Login",`<p>Streak: ${L.streak} day(s). Missing a day restarts at Day 1.</p><div class="grid">${LOGIN.map((g,i)=>`<div class="card ${!L.claimed&&i===L.next?"sel":""}"><b>Day ${i+1}</b><span class="gem">💎 ${g}</span><small>${i<done?"Claimed ✔":!L.claimed&&i===L.next?"Today":"Upcoming"}</small></div>`).join("")}</div>${btn("claim",L.claimed?"Claimed today":"Claim 💎 "+LOGIN[L.next],'class="primary" '+(L.claimed?"disabled":""))}<p>Next reward: 💎 ${LOGIN[L.claimed?L.streak%7:L.next]} · reset in <b data-cd="day"></b></p>`)},
@@ -1051,7 +1060,7 @@ worlds(){const own=Econ.owned("worlds");return page("Worlds",`<div class="grid b
 skins(){const own=Econ.owned("skins");return page("Skin Collection",`<div class="grid">${Object.entries(SKINS).map(([id,k])=>{const o=own.includes(id),sel=S.skin===id;return `<div class="card ${k.rarity} ${sel?"sel":""}"><canvas width="220" height="140" data-hero="${S.char}|${id}"></canvas><b>${k.name}</b><small>${k.rarity.toUpperCase()}${k.lock?"<br>"+k.lock:""}</small>${btn("skin:"+id,sel?"Equipped ✔":o?"Equip":k.lock?"🔒 Locked":"💎 "+k.cost,sel||(!o&&k.lock)?"disabled":"")}</div>`}).join("")}</div>`)},
 upgrades(){return page("Coin Shop · Permanent Upgrades",`<div class="grid big">${Object.entries(PERMS).map(([id,p])=>{const l=S.perms[id]||0;return `<div class="card"><b>${p.name}</b><small>${p.desc}</small><small>Level ${l}/${p.max}</small>${btn("perm:"+id,l>=p.max?"MAX":"🪙 "+permCost(id,l),l>=p.max||S.coins<permCost(id,l)?"disabled":"")}</div>`}).join("")}</div><p>Gem shop: ${btn("go:worlds","Worlds")} ${btn("go:skins","Skins & cosmetics")}</p>`)},
 stats(){const s=S.stats;return page("Statistics",`<table>${[["Runs",s.runs],["Enemies defeated",s.kills],["Bosses defeated",s.bosses],["Total survival",fmtTime(s.time)],["Coins collected",s.coins],["Damage dealt",s.damage],["Personal best",S.best],["Login streak",Econ.login().streak]].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("")}</table>`)},
-sound(){return page("Settings",`${btn("aim","Aim: "+aimLabel())}<br>${btn("sfx","Sound effects: "+(S.sfx?"ON":"OFF"))}<br>${btn("music","Music: "+(S.music?"ON":"OFF"))}<br>${S.creator?"<p class=\"coin\">Creator mode ON: everything unlocked</p>"+btn("creatorOff","Turn off creator mode"):"<p><small>Creator code</small></p><p><input id=\"code\" type=\"password\" autocomplete=\"off\"> "+btn("creator","Unlock")+"</p>"}`)},
+sound(){return page("Settings",`${btn("aim","Aim: "+aimLabel())}<br>${btn("gfx","Graphics: "+({auto:"AUTO",low:"LOW (fast)",high:"HIGH"}[S.gfx||"auto"]))}<br>${btn("sfx","Sound effects: "+(S.sfx?"ON":"OFF"))}<br>${btn("music","Music: "+(S.music?"ON":"OFF"))}<br>${S.creator?"<p class=\"coin\">Creator mode ON: everything unlocked</p>"+btn("creatorOff","Turn off creator mode"):"<p><small>Creator code</small></p><p><input id=\"code\" type=\"password\" autocomplete=\"off\"> "+btn("creator","Unlock")+"</p>"}`)},
 board(){
  if(!Net.ready)return page("Leaderboard",`<p><span class="tag">LOCAL DEMO — NOT A GLOBAL LEADERBOARD</span></p><p>${Net.on?"Server error: "+esc(Net.error):"Online ranking and weekly Gem rewards need Supabase (see SETUP.md)."}</p>${Net.on?btn("reconnect","Retry connection"):""}<table><tr><th>#</th><th>Score</th><th>Time</th><th>Level</th></tr>${S.scores.map((r,i)=>`<tr><td>${i+1}</td><td>${r.score}</td><td>${fmtTime(r.time)}</td><td>${r.level}</td></tr>`).join("")||"<tr><td colspan=4>Play a run first.</td></tr>"}</table>`);
  if(!board)return page("Global Leaderboard",`<p>${boardErr?esc(boardErr):"Loading…"}</p>${btn("go:board","Retry")}`);
@@ -1066,7 +1075,7 @@ over(){const r=G.result;return `<h2>GAME OVER</h2>${r.newBest?'<p class="coin"><
 
 function show(v){
  if(v==="menu"&&!S.name)v="welcome";
- const el=$("screen"),playing=state==="play";$("pauseBtn").classList.toggle("hidden",!playing);$("abilityBtn").classList.toggle("hidden",!playing);$("aimBtn").classList.toggle("hidden",!playing);
+ const el=$("screen"),playing=state==="play"&&!(G&&G.bot&&typeof VM!=="undefined"&&VM.clean);$("pauseBtn").classList.toggle("hidden",!playing);$("abilityBtn").classList.toggle("hidden",!playing);$("aimBtn").classList.toggle("hidden",!playing);
  if(!v){el.classList.add("hidden");return}
  const same=v===view,top=el.scrollTop,typed=same&&$("name")?$("name").value:"";view=v;el.classList.remove("hidden");el.innerHTML=VIEWS[v]();el.scrollTop=same?top:0;tickCountdowns();
  el.querySelectorAll("[data-hero]").forEach(c=>{const[h,k]=c.dataset.hero.split("|"),g=c.getContext("2d");drawHero(g,h,k,c.width/2,c.height/2+8,1.3,-Math.PI/2,1.2)});
@@ -1105,6 +1114,7 @@ async function act(a){
  if(cmd==="music")S.music=!S.music;
  if(cmd==="mute"||cmd==="sfx"||cmd==="music"){save();musicSync();show(view);return}
  if(cmd==="aim"){toggleAim();show(view);return}
+ if(cmd==="gfx"){S.gfx=S.gfx==="auto"?"low":S.gfx==="low"?"high":"auto";if(S.gfx==="auto"){Q.lite=0;Q.slow=0}save();applyGfx();show(view);return}
  if(cmd==="creator"){const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode($("code").value.trim().toUpperCase()));
   if([...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,"0")).join("")===CREATOR_HASH){S.creator=true;save();reward("ALL UNLOCKED!")}else toast("Wrong code");show(view);return}
  if(cmd==="creatorOff"){S.creator=false; // fall back to what was really unlocked
@@ -1158,7 +1168,7 @@ addEventListener("blur",()=>{pause();for(const k in keys)keys[k]=false});
 
 /* ================= LOOP ================= */
 let last=performance.now();
-function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(G&&G.slowT>0)G.slowT-=dt;if(state==="play")update(dt*(G&&G.slowT>0?.35:1));draw();requestAnimationFrame(frame)}
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;gfxWatch(dt);if(G&&G.bot)botFrame(dt);if(G&&G.slowT>0)G.slowT-=dt;if(state==="play")update(dt*(G&&G.slowT>0?.35:1));draw();requestAnimationFrame(frame)}
 show("menu");requestAnimationFrame(frame);
 for(const ev of["pointerup","keydown"])addEventListener(ev,unlockMusic,true);
 setInterval(musicSync,120);
@@ -1173,3 +1183,137 @@ if(USE_PLAYGAMA){const s=document.createElement("script");s.src="https://bridge.
 </script>
 </body>
 </html>
+<script>
+"use strict";
+/* ================= VIDEO MODE (creator only) =================
+   A bot plays the game by itself so you only press record. Bot runs never touch Coins, Gems, stats or the leaderboard.
+   The "video plan" is made from templates (keywords in your script pick a world, sentences become on-screen captions);
+   it is not a live AI model. */
+const VM={on:false,fast:true,safe:true,restart:true,clean:true,caps:true,vert:false,rec:true,script:"",plan:null,count:0,lvlT:0,overT:0,taps:[],chunks:[],bs:null,recObj:null,prev:null};
+
+function vmPlan(raw){
+ const text=(raw||"").trim().replace(/\s+/g," "),low=text.toLowerCase();
+ const sentences=text?text.split(/(?<=[.!?।])\s+/).map(s=>s.trim()).filter(Boolean):[];
+ const themes=[[/fire|lava|inferno|hell|burn|flame|demon/,"inferno","Inferno"],[/ice|frozen|snow|cold|winter|freez/,"frozen","Frozen Kingdom"],[/jungle|alien|forest|toxic|nature|plant/,"jungle","Alien Jungle"],[/void|cosmic|space|galaxy|black hole|dark/,"void","Cosmic Void"],[/heaven|celestial|angel|divine|holy|\bgod\b/,"celestial","Celestial Realm"]];
+ let world="cyber",wname="Cyber City";for(const[re,k,n]of themes)if(re.test(low)){world=k;wname=n;break}
+ const topic=(sentences[0]||"my browser game").replace(/[.!?।]+$/,"").split(" ").slice(0,7).join(" ");
+ const hook=sentences[0]||"Watch what happens when an AI plays my game...";
+ let t=3.2;const caps=[{t:0,end:3,text:hook,hook:true}];
+ sentences.slice(sentences.length>1?1:0).forEach(s=>{const d=Math.max(2.4,s.split(" ").length/2.6);caps.push({t,end:t+d,text:s});t+=d+.2});
+ const total=Math.round(clamp(Math.max(t+2,28),24,60));
+ const titles=["I let an AI play my game... it did THIS","Can an AI beat the boss in "+wname+"?",topic+" (but the AI plays)","This tiny browser game boss almost broke the AI"];
+ const tags=["#gaming","#indiegame","#browsergame","#AI","#bossfight","#"+wname.replace(/\s+/g,"").toLowerCase(),"#shorts"];
+ const shots=[
+  ["0:00","Hook: first caption on screen, game already moving (autoplay starts after the 3-2-1)"],
+  ["0:03","Autoplay in "+wname+": show the ship dodging and the first meteors"],
+  ["0:08","Grab a power-up orb (magnet, shield, freeze or 2X) and let the effect play out"],
+  ["0:15","Level-up cards pop up, the bot picks an upgrade (good moment for a quick zoom or beat drop)"],
+  ["0:25",VM.fast?"BOSS WARNING: name reveal, screen shake, boss music starts":"Keep surviving until the boss appears (level 5)"],
+  ["0:35","Boss phases: Phase 2 shots, Phase 3 ENRAGED with health restored"],
+  ["end","Victory screen or the game-over moment. Ask viewers: 'Can YOU beat it?' and give the link"]];
+ const desc=hook+"\n\nPlay NEON SURVIVOR free in your browser. Can you beat the boss?\n"+tags.join(" ");
+ return{world,wname,topic,hook,caps,total,titles,shots,desc,tags}}
+
+function vmPlanHtml(){const p=VM.plan;if(!p)return"";
+ return `<div class="card" style="text-align:left"><b>Video plan</b><small>Made from templates, not a live AI. Paste the script to Claude in chat for a smarter idea.</small>
+ <p><b>Title ideas</b></p>${p.titles.map(x=>"<small>• "+esc(x)+"</small>").join("<br>")}
+ <p><b>Setup</b></p><small>World: ${esc(p.wname)} (set automatically) · about ${p.total}s</small>
+ <p><b>On-screen captions</b></p>${p.caps.map(c=>"<small>"+Math.floor(c.t/60)+":"+String(Math.floor(c.t%60)).padStart(2,"0")+" "+esc(c.text)+"</small>").join("<br>")}
+ <p><b>Shot list</b></p>${p.shots.map(s=>"<small>"+s[0]+" "+esc(s[1])+"</small>").join("<br>")}
+ <p><b>Description</b></p><small>${esc(p.desc).replace(/\n/g,"<br>")}</small><p>${btn("vm:copy","Copy plan")}</p></div>`}
+
+VIEWS.video=()=>{if(!S.creator)return VIEWS.menu();
+ const o=(k,l)=>btn("vm:"+k,l+": "+(VM[k]?"ON":"OFF"));
+ return page("🎬 Video Mode",`<p><small>Creator only. A bot plays, you just record. It never touches your Coins, Gems, stats or the leaderboard.</small></p>
+ <textarea id="vscript" rows="6" style="height:140px;min-height:140px;display:block;width:100%;box-sizing:border-box;background:#0b0820;color:#fff;border:2px solid #5ff6;border-radius:12px;padding:10px;font:inherit" placeholder="Paste your video script or idea here (optional)">${esc(VM.script)}</textarea>
+ <p>${btn("vm:plan","✨ Make video plan")}</p>${vmPlanHtml()}
+ <p><b>Options</b></p><div class="grid">${o("fast","Fast boss (~30s)")}${o("safe","Can't die")}${o("restart","Auto-restart")}${o("clean","Clean screen")}${o("caps","Script captions")}${o("vert","Vertical 9:16")}${o("rec","Record video file")}</div>
+ <p>${btn("vm:go","▶ START AUTOPLAY",'class="primary"')}</p>
+ <p><small>Stop any time: press Esc, or tap the top-left corner 3 times. "Record video file" saves a video when you stop (needs Chrome/Edge/Safari; you can also use your own screen recorder instead).</small></p>`)};
+
+const _actVM=act;
+act=async function(a){const[cmd,arg]=a.split(":");if(cmd!=="vm")return _actVM(a);audioInit();
+ if($("vscript"))VM.script=$("vscript").value;
+ if(arg==="plan"){VM.plan=vmPlan(VM.script);show("video");return}
+ if(arg==="copy"&&VM.plan){const p=VM.plan,t="TITLES\n"+p.titles.join("\n")+"\n\nCAPTIONS\n"+p.caps.map(c=>c.text).join("\n")+"\n\nSHOTS\n"+p.shots.map(s=>s.join(" ")).join("\n")+"\n\nDESCRIPTION\n"+p.desc;try{await navigator.clipboard.writeText(t);toast("Plan copied")}catch(e){toast("Copy failed, select the text by hand")}return}
+ if(arg==="go")return vmStart();
+ if(arg in VM&&typeof VM[arg]==="boolean"){VM[arg]=!VM[arg];show("video")}};
+addEventListener("input",e=>{if(e.target&&e.target.id==="vscript")VM.script=e.target.value},true);
+
+/* ---------- start / stop ---------- */
+async function vmStart(){
+ if(!S.creator||VM.on)return;
+ VM.plan=vmPlan(VM.script);VM.on=true;
+ VM.prev={aim:S.autoAim,assist:S.assist,world:S.world};S.autoAim=true;S.assist=false;if(WORLDS[VM.plan.world])S.world=VM.plan.world;
+ show(null);vmResize();
+ const o=document.createElement("div");o.id="vmcount";o.style.cssText="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font:900 140px system-ui;color:#5ff;text-shadow:0 0 30px #5ff;z-index:99;pointer-events:none;background:#0008";document.body.appendChild(o);
+ for(let n=3;n>=1;n--){if(!VM.on){o.remove();return}o.textContent=n;await new Promise(r=>setTimeout(r,900))}
+ o.remove();if(!VM.on)return;
+ if(VM.rec){try{await vmRecStart()}catch(e){toast("Recording unavailable: "+e.message+" (autoplay still works, use your own screen recorder)")}}
+ vmNewRun();toast("Autoplay running. Esc = stop");}
+function vmNewRun(){newRun();G.bot=true;VM.bs=null;VM.lvlT=0;
+ if(VM.fast){for(let i=0;i<3;i++){cards=rollCards();const c=cards.find(x=>x.kind==="weapon"||x.kind==="evo")||cards[0];applyCard(c)}cards=[];G.lvl=4;G.need=Math.round((4+4*3+16*.45)*1.7);G.xp=Math.max(0,G.need-3)}
+ show(null)}
+function vmStop(){
+ if(!VM.on)return;VM.on=false;const o=$("vmcount");if(o)o.remove();
+ if(VM.recObj&&VM.recObj.state!=="inactive"){try{VM.recObj.stop()}catch(e){}}VM.recObj=null;VMD=null;
+ if(VM.prev){S.autoAim=VM.prev.aim;S.assist=VM.prev.assist;S.world=VM.prev.world;VM.prev=null}
+ if(G){G.bot=false;G.ended=true}state="menu";vmResize();show("video");musicSync()}
+function vmResize(){resize()}
+
+/* ---------- recording (canvas + game audio) ---------- */
+async function vmRecStart(){
+ if(!window.MediaRecorder||!canvas.captureStream)throw new Error("this browser cannot record");
+ const stream=canvas.captureStream(30);
+ if(AC){VMD=AC.createMediaStreamDestination();
+  if(location.protocol.startsWith("http")){for(const k in MUSIC){const a=getSong(k);try{if(!a._ms){a._ms=AC.createMediaElementSource(a);a._ms.connect(AC.destination)}a._ms.connect(VMD)}catch(e){}}}
+  else toast("Music is not recorded when the file is opened locally; play it from your website link");
+  const tr=VMD.stream.getAudioTracks()[0];if(tr)stream.addTrack(tr)}
+ const mime=["video/mp4;codecs=avc1,mp4a.40.2","video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"].find(t=>MediaRecorder.isTypeSupported(t))||"";
+ const rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:8e6}:{videoBitsPerSecond:8e6});
+ VM.chunks=[];rec.ondataavailable=e=>{if(e.data&&e.data.size)VM.chunks.push(e.data)};
+ rec.onstop=()=>{const type=rec.mimeType||mime||"video/webm",blob=new Blob(VM.chunks,{type});if(blob.size<1000)return;
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="neon-survivor-video."+(type.includes("mp4")?"mp4":"webm");document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);toast("Video saved to your downloads")};
+ rec.start(1000);VM.recObj=rec}
+
+/* ---------- the bot ---------- */
+function botSteer(dt){
+ const B=VM.bs||(VM.bs={vx:0,vy:0,side:1,sideT:0,wand:rand(0,TAU)}),px=G.px,py=G.py;let vx=0,vy=0;
+ const rep=(x,y,R,w)=>{const dx=px-x,dy=py-y,d=Math.hypot(dx,dy)||1;if(d<R){const k=1-d/R,f=k*k*w;vx+=dx/d*f;vy+=dy/d*f}};
+ let near=0;
+ for(const e of G.enemies){if(e.hp<=0||(e.boss&&G.fight))continue;const dd=Math.hypot(e.x-px,e.y-py);if(dd<150)near++;if(e.stun>0||G.pw.freeze>0)continue;rep(e.x,e.y,e.r+95+(e.type==="dart"?40:0),e.type==="dart"?2.6:1.7)}
+ if(G.pw.freeze<=0)for(const f of G.foes)rep(f.x+f.vx*.18,f.y+f.vy*.18,120,2.4);
+ for(const h of G.haz){if(h.k==="c")rep(h.x,h.y,h.r+90,5);else{const dx=Math.cos(h.a),dy=Math.sin(h.a),rx=px-h.x,ry=py-h.y,tp=clamp(rx*dx+ry*dy,0,h.len);rep(h.x+dx*tp,h.y+dy*tp,h.w+110,6)}}
+ const bs=G.fight?G.enemies.find(e=>e.boss&&e.hp>0):null;
+ if(bs){const dx=bs.x-px,dy=bs.y-py,d=Math.hypot(dx,dy)||1,want=Math.max(250,bs.r+190),rf=(d-want)/want;
+  vx+=dx/d*rf*1.2;vy+=dy/d*rf*1.2;B.sideT-=dt;if(B.sideT<=0){B.sideT=rand(2.5,5);B.side=Math.random()<.5?-1:1}
+  vx+=-dy/d*B.side*.9;vy+=dx/d*B.side*.9;rep(bs.x,bs.y,bs.r+110,3);
+  const A=G.arena;if(A){const ax=A.x-px,ay=A.y-py,ad=Math.hypot(ax,ay)||1;if(ad>A.r-120){const k=(ad-(A.r-120))/120;vx+=ax/ad*k*2.2;vy+=ay/ad*k*2.2}}
+  if(d<190&&G.hp<G.maxHp*.5)emp()}
+ else{let tx=0,ty=0,w=0,bd=1e9;
+  for(const d of G.drops){if(d.got)continue;const dd=Math.hypot(d.x-px,d.y-py);if(dd<bd&&dd<750){bd=dd;tx=d.x-px;ty=d.y-py;w=.75}}
+  let pd=1e9;for(const p of G.pups){const dd=Math.hypot(p.x-px,p.y-py);if(dd<pd&&dd<1000){pd=dd;tx=p.x-px;ty=p.y-py;w=1.5}}
+  if(w){const l=Math.hypot(tx,ty)||1;vx+=tx/l*w;vy+=ty/l*w}
+  else{B.wand+=dt*.7;vx+=Math.cos(B.wand)*.5;vy+=Math.sin(B.wand)*.5}}
+ for(const o of obsList(px,py,300)){const rock=o.kind==="rock";rep(o.x,o.y,o.r+(rock?55:o.kind==="spike"?120:160),rock?1.2:4)}
+ if(near>=5||(near>=2&&G.hp<G.maxHp*.4))emp();
+ const l=Math.hypot(vx,vy);if(l>1){vx/=l;vy/=l}
+ const k=Math.min(1,dt*9);B.vx+=(vx-B.vx)*k;B.vy+=(vy-B.vy)*k;return{x:B.vx,y:B.vy}}
+function botFrame(dt){
+ if(state==="level"){VM.lvlT+=dt;if(VM.lvlT>.9){VM.lvlT=0;let i=cards.findIndex(c=>c.kind==="evo");if(i<0)i=cards.findIndex(c=>c.kind==="weapon");if(i<0)i=cards.findIndex(c=>c.kind==="passive"&&c.mult!==3);if(i<0)i=Math.floor(Math.random()*cards.length);choose(i)}}
+ else if(state==="over"){VM.overT-=dt;if(VM.overT<=0){if(VM.restart&&VM.on){VM.overT=99;vmNewRun()}else vmStop()}}}
+function botOver(){state="over";VM.overT=2.4;G.banner=VM.restart?"Restarting...":"Run ended";G.bannerT=2}
+
+/* ---------- captions drawn on the canvas (so they are recorded) ---------- */
+function drawVideoOverlay(t){
+ if(!VM.on||!G||!G.bot||!VM.caps||!VM.plan)return;
+ const c=VM.plan.caps.find(c=>G.t>=c.t&&G.t<c.end);if(!c)return;
+ const size=Math.round(clamp(W*.055,20,46)),maxW=W*.86;ctx.save();ctx.font="900 "+size+"px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+ const words=c.text.split(" "),lines=[];let cur="";for(const w of words){const test=cur?cur+" "+w:w;if(ctx.measureText(test).width>maxW&&cur){lines.push(cur);cur=w}else cur=test}if(cur)lines.push(cur);
+ const y0=c.hook?H*.2:H*.78,a=clamp(Math.min((G.t-c.t)*4,(c.end-G.t)*4),0,1);ctx.globalAlpha=a;ctx.lineJoin="round";ctx.lineWidth=size*.28;
+ lines.slice(0,4).forEach((l,i)=>{const y=y0+i*size*1.2;ctx.strokeStyle="#000";ctx.strokeText(l,W/2,y);ctx.fillStyle=c.hook?"#ffe14d":"#fff";ctx.fillText(l,W/2,y)});ctx.restore()}
+
+/* ---------- Esc or triple tap (top-left corner) stops autoplay ---------- */
+addEventListener("keydown",e=>{if(VM.on&&e.code==="Escape"){e.stopImmediatePropagation();e.preventDefault();vmStop()}},true);
+addEventListener("pointerdown",e=>{if(!VM.on)return;if(e.clientX<80&&e.clientY<80){const n=performance.now();VM.taps=VM.taps.filter(x=>n-x<1500);VM.taps.push(n);if(VM.taps.length>=3){VM.taps=[];e.stopImmediatePropagation();vmStop()}}},true);
+</script>
