@@ -128,6 +128,7 @@ const PERMS={
  spd:{name:"Thrusters",desc:"+3% move speed",max:8,base:70},
  magnet:{name:"Magnet",desc:"+15% pickup range",max:8,base:50},
  greed:{name:"Greed",desc:"+10% coins",max:8,base:90},
+ power:{name:"Power Time",desc:"+1.5s power-up duration (base 10s)",max:8,base:100},
  revive:{name:"Second Chance",desc:"Revive once per run",max:1,base:1200}};
 const permCost=(k,l)=>Math.round(PERMS[k].base*Math.pow(1.55,l));
 
@@ -378,12 +379,13 @@ const PASSIVES={
  regen:{name:"Nanobots",icon:"➕",v:1.2,desc:"+1.2 HP per second",rarity:"rare"}};
 
 function newRun(){
+ omap.clear();
  audioInit();rollDay();const ch=CHARS[S.char],p=S.perms,maxHp=ch.hp+10*(p.hp||0);
- G={t:0,px:0,py:0,face:0,hp:maxHp,maxHp,lvl:1,xp:0,need:6,idle:0,moved:false,coins:0,gems:0,kills:0,bosses:0,damage:0,combo:0,comboT:0,bestCombo:0,
+ G={t:0,px:0,py:0,face:0,hp:maxHp,maxHp,lvl:1,xp:0,need:10,idle:0,moved:false,coins:0,gems:0,kills:0,bosses:0,damage:0,combo:0,comboT:0,bestCombo:0,
   enemies:[],shots:[],foes:[],drops:[],fx:[],texts:[],weapons:{[ch.weapon]:{lvl:1,cd:0,evo:false}},lv:{},
   dmg:ch.dmg*(1+.06*(p.dmg||0)),rate:1,spd:ch.spd*(1+.03*(p.spd||0)),crit:ch.crit,count:0,range:1,regen:0,emp:1,empCd:0,
   magnet:110*(1+.15*(p.magnet||0)),greed:1+.1*(p.greed||0),revive:p.revive||0,inv:1,shake:0,flash:0,spawnT:0,
-  nextMini:45,bossIdx:0,diff:0,fight:null,haz:[],arena:null,slowT:0,arenaFade:0,arenaBoss:0,thr:.2,victoryT:0,cardTitle:null,banner:"",bannerT:0,pending:0,run:null,claims:[],world:S.world,ended:false};
+  nextMini:45,bossIdx:0,diff:0,fight:null,haz:[],arena:null,oseed:randi(1,1e9),pw:{magnet:0,dbl:0,shield:0,freeze:0},pups:[],pupT:12,slowT:0,arenaFade:0,arenaBoss:0,thr:.2,victoryT:0,cardTitle:null,banner:"",bannerT:0,pending:0,run:null,claims:[],world:S.world,ended:false};
  if(Net.ready){const g=G;g.runP=Net.rpc("start_run").then(id=>g.run=id).catch(e=>toast("Run will not be ranked: "+e.message))}
  state="play";show(null);
 }
@@ -404,7 +406,7 @@ function addEnemy(type,x,y,elite){
 function burst(x,y,col,n,sp=180){for(let i=0;i<n&&G.fx.length<450;i++){const a=rand(0,TAU),v=rand(30,sp);G.fx.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:rand(.2,.6),col,s:rand(2,4)})}}
 function text(x,y,s,col,size=14){if(G.texts.length<60)G.texts.push({x,y,s,col,size,life:.7})}
 function damage(e,amt,silent){
- if(e.hp<=0||(e.boss&&(e.boss.intro>0||e.boss.trans>0)))return;const crit=Math.random()<G.crit,d=amt*G.dmg*aimBonus()*(crit?2:1);const dd=e.boss&&!e.boss.rage?Math.min(d,Math.max(0,e.hp-e.max*.3)):d;G.damage+=Math.min(dd,e.hp);e.hp-=dd;e.hit=.08;
+ if(e.hp<=0||(e.boss&&(e.boss.intro>0||e.boss.trans>0)))return;const crit=Math.random()<G.crit,d=amt*G.dmg*aimBonus()*(crit?2:1)*(G.pw.dbl>0?2:1);const dd=e.boss&&!e.boss.rage?Math.min(d,Math.max(0,e.hp-e.max*.3)):d;G.damage+=Math.min(dd,e.hp);e.hp-=dd;e.hit=.08;
  if(!silent){text(e.x+rand(-8,8),e.y-e.r,Math.round(d),crit?"#ffd84d":"#fff",crit?20:13);sfx("hit")}
  if(e.hp<=0)kill(e)}
 function drop(x,y,kind,val){if(G.drops.length>350){const o=G.drops.find(d=>d.kind===kind);if(o){o.val+=val;return}}G.drops.push({x,y,kind,val,pull:false})}
@@ -422,7 +424,7 @@ function bossReward(idx){
  const g=G,p=Promise.resolve(g.runP).then(()=>Econ.bossReward(g.run,idx)).then(n=>{if(n>0){g.gems+=n;reward("💎 +"+n+" GEMS")}else toast(Net.ready?"No boss Gems (run unranked or daily cap reached)":"Daily boss Gem cap reached")}).catch(e=>toast("Boss reward failed: "+e.message));
  g.claims.push(p)}
 function hurt(d){
- if(G.inv>0)return;G.hp-=d;G.inv=.6;G.shake=Math.min(18,G.shake+7);G.flash=.35;G.combo=0;sfx("hurt");
+ if(G.inv>0)return;if(G.pw.shield>0){G.inv=.4;burst(G.px,G.py,"#7dff9a",10,200);sfx("hit");return}G.hp-=d;G.inv=.6;G.shake=Math.min(18,G.shake+7);G.flash=.35;G.combo=0;sfx("hurt");
  if(G.hp<=0){if(G.revive>0){G.revive--;G.hp=G.maxHp/2;G.inv=2.5;G.banner="SECOND CHANCE";G.bannerT=2;for(const e of G.enemies.slice())if(!e.boss)damage(e,500,true)}else endRun()}}
 
 function nearest(x,y,max,skip){let best=null,bd=max*max;for(const e of G.enemies){if(e.hp<=0||(skip&&skip.has(e)))continue;const d=(e.x-x)**2+(e.y-y)**2;if(d<bd){bd=d;best=e}}return best}
@@ -476,43 +478,44 @@ function update(dt){
  G.t+=dt;G.inv-=dt;G.empCd-=dt;G.shake*=Math.pow(.02,dt);G.flash-=dt;G.bannerT-=dt;G.comboT-=dt;if(G.comboT<=0)G.combo=0;
  G.hp=Math.min(G.maxHp,G.hp+G.regen*dt);
  let mx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0),my=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
- if(joy.on){mx=joy.dx;my=joy.dy}const len=Math.hypot(mx,my);G.thr+=((len>.05?1:.2)-G.thr)*Math.min(1,dt*8);G.idle=len>.05?0:G.idle+dt;if(len>.05){G.moved=true;const k=G.spd*dt/Math.max(1,len);G.px+=mx*k;G.py+=my*k;G.face=Math.atan2(my,mx)}
+ if(joy.on){mx=joy.dx;my=joy.dy}const len=Math.hypot(mx,my);G.thr+=((len>.05?1:.2)-G.thr)*Math.min(1,dt*8);G.idle=len>.05?0:G.idle+dt;if(len>.05){G.moved=true;const k=G.spd*dt/Math.max(1,len);G.px+=mx*k;G.py+=my*k;G.face=Math.atan2(my,mx)}obsPush(G,13);
  // waves
  if(!G.fight)G.spawnT-=dt;if(G.spawnT<=0&&!G.fight){const wave=1+Math.floor(G.t/30);G.spawnT=Math.max(.22,(1.1-G.t/300)/(1+G.diff*.5));
   const pool=["drone","drone","dart"];if(G.t>40)pool.push("splitter","dart");if(G.t>70)pool.push("shooter");if(G.t>100)pool.push("tank","bomber");if(G.t>20)pool.push("drifter","drifter");
   const n=1+Math.floor(wave/3),cap=Math.min(190,30+wave*14);
   for(let i=0;i<n&&G.enemies.length<cap;i++){const[x,y]=ring();addEnemy(pick(pool),x,y,G.t>60&&Math.random()<.025)}}
  if(G.t>=G.nextMini&&!G.fight){G.nextMini+=BOSS_EVERY;const[x,y]=ring();addEnemy("mini",x,y);G.banner="Mini-boss incoming";G.bannerT=1.8}
- bossUpdate(dt);if(state!=="play")return;
+ powerUpdate(dt);bossUpdate(dt);if(state!=="play")return;
  for(const e of G.enemies){
   if(e.hp<=0)continue;e.hit-=dt;e.orb-=dt;const dx=G.px-e.x,dy=G.py-e.y,dist=Math.hypot(dx,dy)||1,a=Math.atan2(dy,dx);
   if(e.stun>0){e.stun-=dt;continue}
+  if(G.pw.freeze>0&&!e.boss)continue;
   if(e.boss)bossAI(e,dt,a,dist);else{
    let sp=e.spd;e.cd-=dt;
    if(e.type==="shooter"){if(dist<230)sp=-sp*.6;else if(dist<300)sp=0;if(e.cd<=0&&dist<430){e.cd=2.4;shootFoe(e.x,e.y,a,210,e.dmg,e.col)}}
    if(e.type==="dart"&&e.cd<=0){if(e.cd<-.35)e.cd=rand(2,3.5);sp*=2.6}
-   if(e.type==="drifter"){e.x+=e.vx*dt;e.y+=e.vy*dt;if(dist>1900)e.hp=-1}
+   if(e.type==="drifter"){e.x+=e.vx*dt;e.y+=e.vy*dt;if(dist>1900)e.hp=-1;else if(obsBlocks(e.x,e.y,e.r*.6)){e.hp=-1;burst(e.x,e.y,e.col,10,160)}}
    else{if(dist>1600){[e.x,e.y]=ring();continue}
-   e.x+=Math.cos(a)*sp*dt;e.y+=Math.sin(a)*sp*dt}}
+   e.x+=Math.cos(a)*sp*dt;e.y+=Math.sin(a)*sp*dt;obsPush(e,e.r*.8)}}
   if(dist<e.r+14&&!(e.boss&&(e.boss.intro>0||e.boss.trans>0))){if(e.type==="bomber"){e.hp=0;kill(e);burst(e.x,e.y,e.col,30,280);G.fx.push({x:e.x,y:e.y,ring:70,life:.3,col:e.col});sfx("boom")}hurt(e.dmg);if(state!=="play")return}
  }
  fireWeapons(dt);
  for(const s of G.shots){
   if(s.homing){const t=nearest(s.x,s.y,260);if(t){const a=Math.atan2(t.y-s.y,t.x-s.x);s.vx+=(Math.cos(a)*400-s.vx)*5*dt;s.vy+=(Math.sin(a)*400-s.vy)*5*dt}}
-  s.x+=s.vx*dt;s.y+=s.vy*dt;s.life-=dt;
+  s.x+=s.vx*dt;s.y+=s.vy*dt;s.life-=dt;if(!G.fight&&obsBlocks(s.x,s.y,s.r*.5)){if(s.boom){explode(s.x,s.y,s.boom,s.dmg)}else burst(s.x,s.y,s.col,4,90);s.life=0;continue}
   for(const e of G.enemies){if(s.life<=0)break;if(e.hp<=0||s.hit.has(e)||(e.x-s.x)**2+(e.y-s.y)**2>(e.r+s.r)**2)continue;s.hit.add(e);
    if(s.boom){explode(s.x,s.y,s.boom,s.dmg);if(s.cluster)for(let i=0;i<5;i++){const a=i/5*TAU;G.shots.push({x:s.x,y:s.y,vx:Math.cos(a)*260,vy:Math.sin(a)*260,life:.3,dmg:s.dmg*.4,pierce:0,r:5,col:s.col,boom:45,hit:new Set()})}s.life=0}
    else{damage(e,s.dmg);if(s.pierce--<=0)s.life=0}
    break}}
- for(const f of G.foes){if(f.home){const ta=Math.atan2(G.py-f.y,G.px-f.x),ca=Math.atan2(f.vy,f.vx);let d=ta-ca;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;const na=ca+clamp(d,-1.6*dt,1.6*dt),sp=Math.hypot(f.vx,f.vy);f.vx=Math.cos(na)*sp;f.vy=Math.sin(na)*sp}f.x+=f.vx*dt;f.y+=f.vy*dt;f.life-=dt;if((f.x-G.px)**2+(f.y-G.py)**2<19*19){f.life=0;hurt(f.dmg);if(state!=="play")return}}
- for(const d of G.drops){const dx=G.px-d.x,dy=G.py-d.y,dist=Math.hypot(dx,dy)||1;if(dist<G.magnet)d.pull=true;
+ for(const f of G.foes){if(G.pw.freeze>0)continue;if(f.home){const ta=Math.atan2(G.py-f.y,G.px-f.x),ca=Math.atan2(f.vy,f.vx);let d=ta-ca;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;const na=ca+clamp(d,-1.6*dt,1.6*dt),sp=Math.hypot(f.vx,f.vy);f.vx=Math.cos(na)*sp;f.vy=Math.sin(na)*sp}f.x+=f.vx*dt;f.y+=f.vy*dt;f.life-=dt;if(!G.fight&&obsBlocks(f.x,f.y,3)){f.life=0;continue}if((f.x-G.px)**2+(f.y-G.py)**2<19*19){f.life=0;hurt(f.dmg);if(state!=="play")return}}
+ for(const d of G.drops){const dx=G.px-d.x,dy=G.py-d.y,dist=Math.hypot(dx,dy)||1;if(dist<G.magnet||G.pw.magnet>0)d.pull=true;
   if(d.pull){const k=Math.min(dist,520*dt);d.x+=dx/dist*k;d.y+=dy/dist*k}
   if(dist<20){d.got=true;if(d.kind==="xp"){G.xp+=d.val;sfx("gem")}else if(d.kind==="coin"){G.coins+=Math.max(1,Math.round(d.val*G.greed));sfx("coin")}else{G.hp=Math.min(G.maxHp,G.hp+d.val);text(G.px,G.py-24,"+"+d.val,"#5f8",18)}}}
  for(const f of G.fx){f.life-=dt;if(f.vx!==undefined){f.x+=f.vx*dt;f.y+=f.vy*dt}if(f.warn&&f.life<=0){burst(f.x,f.y,f.col,30,300);G.shake=10;sfx("boom");if(Math.hypot(G.px-f.x,G.py-f.y)<f.ring)hurt(f.dmg)}}
  if(state!=="play")return;
  for(const t of G.texts){t.life-=dt;t.y-=38*dt}
  G.enemies=G.enemies.filter(e=>e.hp>0);G.shots=G.shots.filter(s=>s.life>0);G.foes=G.foes.filter(f=>f.life>0);G.drops=G.drops.filter(d=>!d.got);G.fx=G.fx.filter(f=>f.life>0);G.texts=G.texts.filter(t=>t.life>0);
- if(G.xp>=G.need){G.xp-=G.need;G.lvl++;G.need=Math.round(4+G.lvl*3+G.lvl*G.lvl*.45);levelUp()}
+ if(G.xp>=G.need){G.xp-=G.need;G.lvl++;G.need=Math.round((4+G.lvl*3+G.lvl*G.lvl*.45)*1.7);levelUp()}
 }
 
 /* ================= UPGRADES ================= */
@@ -569,6 +572,7 @@ function draw(){
  drawWorld(ctx,G.world,vw,vh,cx,cy,t,parts);
  if(G.arenaFade>0)drawArenaScene(ctx,vw,vh,cx,cy,t);
  ctx.translate(-cx,-cy);ctx.shadowBlur=0;
+ drawObstacles(t,vw,vh);
  for(const d of G.drops){ctx.fillStyle=d.kind==="xp"?"#4dffd2":d.kind==="coin"?"#ffd84d":"#ff4d6d";ctx.beginPath();if(d.kind==="xp"){ctx.moveTo(d.x,d.y-7);ctx.lineTo(d.x+5,d.y);ctx.lineTo(d.x,d.y+7);ctx.lineTo(d.x-5,d.y)}else if(d.kind==="coin")ctx.arc(d.x,d.y,6,0,TAU);else{ctx.rect(d.x-3,d.y-9,6,18);ctx.rect(d.x-9,d.y-3,18,6)}ctx.fill()}
  drawHazards(t);
  for(const f of G.fx){if(!f.warn)continue;ctx.strokeStyle=f.col;ctx.fillStyle=f.col+"33";ctx.lineWidth=3;ctx.beginPath();ctx.arc(f.x,f.y,f.ring,0,TAU);ctx.stroke();ctx.beginPath();ctx.arc(f.x,f.y,f.ring*clamp(1-f.life/1.1,0,1),0,TAU);ctx.fill()}
@@ -589,6 +593,7 @@ function draw(){
   else ctx.fillRect(f.x,f.y,f.s,f.s)}
  ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";
  ctx.fillStyle="#fff";for(const f of G.foes){ctx.fillStyle=f.col;ctx.beginPath();ctx.arc(f.x,f.y,f.home?10:7,0,TAU);ctx.fill();ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(f.x,f.y,3,0,TAU);ctx.fill()}
+ drawPowerups(t);
  if(G.inv<=0||Math.sin(t*30)>0)drawHero(ctx,S.char,S.skin,G.px,G.py,t,S.autoAim?G.face:aimAngle(),1,G.thr);
  ctx.textAlign="center";for(const x of G.texts){ctx.font="bold "+x.size+"px system-ui";ctx.fillStyle=x.col;ctx.fillText(x.s,x.x,x.y)}
  ctx.restore();hud(t)}
@@ -602,6 +607,7 @@ function drawGuide(t){
 function bar(x,y,w,h,f,col){ctx.fillStyle="#000a";ctx.fillRect(x,y,w,h);ctx.fillStyle=col;ctx.fillRect(x,y,w*clamp(f,0,1),h);ctx.strokeStyle="#ffffff55";ctx.lineWidth=1;ctx.strokeRect(x,y,w,h)}
 function hud(t){
  const txt=(s,x,y,col="#fff",size=14,al="left")=>{ctx.font="bold "+size+"px system-ui";ctx.textAlign=al;ctx.fillStyle="#000b";ctx.fillText(s,x+1,y+1);ctx.fillStyle=col;ctx.fillText(s,x,y)};
+ drawPowerHud(t);if(G.pw.freeze>0){ctx.fillStyle="rgba(150,220,255,"+(.08+.04*Math.sin(t*5))+")";ctx.fillRect(0,0,W,H)}
  if(G.flash<=0)G.flashW=0;if(G.flash>0){ctx.fillStyle=(G.flashW?"rgba(255,255,255,":"rgba(255,0,60,")+G.flash*.6+")";ctx.fillRect(0,0,W,H)}
  if(G.hp<G.maxHp*.3){ctx.strokeStyle="rgba(255,0,60,"+(.4+.3*Math.sin(t*7))+")";ctx.lineWidth=14;ctx.strokeRect(0,0,W,H)}
  bar(0,0,W,8,G.xp/G.need,"#4dffd2");
@@ -920,6 +926,7 @@ function drawRock(e,rot,t){
   else if(T==="tank"){ctx.strokeStyle="#ffffff40";ctx.lineWidth=2;ngon(ctx,r*.62,6,0);ctx.stroke()}
   else if(T==="mini"){ctx.fillStyle=e.col;for(const s of[-1,1]){ctx.beginPath();ctx.arc(s*r*.25,-r*.1,5,0,TAU);ctx.fill()}}
   else if(dart){ctx.fillStyle=e.col;ctx.beginPath();ctx.moveTo(r*1.2,0);ctx.lineTo(0,-r*.22);ctx.lineTo(0,r*.22);ctx.fill()}}
+ if(G.pw&&G.pw.freeze>0&&!e.boss){ctx.fillStyle="rgba(170,230,255,.45)";ctx.beginPath();ctx.arc(0,0,e.r*1.05,0,TAU);ctx.fill();ctx.strokeStyle="#e8f8ff";ctx.lineWidth=2;ctx.stroke()}
  ctx.restore()}
 
 /* Player weapons: energy bolts, plasma shots (explode), plasma orbs, laser beams. */
@@ -930,6 +937,82 @@ function drawShots(t){
    ctx.strokeStyle=s.col;ctx.lineWidth=s.r;ctx.globalAlpha=.5;ctx.beginPath();ctx.moveTo(s.x,s.y);ctx.lineTo(s.x-s.vx*.08,s.y-s.vy*.08);ctx.stroke();ctx.globalAlpha=1}
   else{const L=s.pierce>0?.12:.06;ctx.strokeStyle=s.col;ctx.lineWidth=s.r*1.7;ctx.beginPath();ctx.moveTo(s.x,s.y);ctx.lineTo(s.x-s.vx*L,s.y-s.vy*L);ctx.stroke();
    ctx.strokeStyle="#fff";ctx.lineWidth=s.r*.6;ctx.beginPath();ctx.moveTo(s.x,s.y);ctx.lineTo(s.x-s.vx*L*.7,s.y-s.vy*L*.7);ctx.stroke()}}}
+
+/* ================= OBSTACLES: solid, dangerous things scattered over the map =================
+   rock  = solid wall (blocks you, enemies and bullets)
+   spike = red spiked rock: solid, and hurts + knocks you back when you touch it
+   bomb  = glowing volatile crystal: touch it or shoot it and it EXPLODES (hurts you and enemies nearby), then it is gone
+   Deterministic per run. None exist during a boss fight. */
+const OCELL=560,omap=new Map();
+function ohash(a,b,c){let n=Math.imul(a|0,374761393)^Math.imul(b|0,668265263)^Math.imul(c|0,-1640531535)^Math.imul(G.oseed|0,1013904223);n^=n>>>16;n=Math.imul(n,2246822507);n^=n>>>13;n=Math.imul(n,3266489909);n^=n>>>16;n=Math.imul(n^(n>>>15),2654435761);n^=n>>>13;return (n>>>0)/4294967296}
+function obstacleAt(ix,iy){
+ const k=ix+","+iy;let o=omap.get(k);if(o!==undefined)return o;o=null;
+ if(ohash(ix,iy,1)<.45){const x=(ix+.12+.76*ohash(ix,iy,2))*OCELL,y=(iy+.12+.76*ohash(ix,iy,3))*OCELL,r=28+ohash(ix,iy,4)*38;
+  if(Math.hypot(x,y)>380){const n=7+Math.floor(ohash(ix,iy,5)*3),kr=ohash(ix,iy,8),kind=kr<.5?"rock":kr<.78?"spike":"bomb";
+   o={x,y,r:kind==="bomb"?Math.min(r,46):r,kind,dead:false,pts:Array.from({length:n},(_,i)=>.78+.3*ohash(ix,iy,10+i)),rot:ohash(ix,iy,6)*TAU}}}
+ omap.set(k,o);return o}
+function obsList(x,y,R){
+ if(!G||G.fight)return[];const out=[],i0=Math.floor((x-R)/OCELL),i1=Math.floor((x+R)/OCELL),j0=Math.floor((y-R)/OCELL),j1=Math.floor((y+R)/OCELL);
+ for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const o=obstacleAt(i,j);if(o&&!o.dead)out.push(o)}return out}
+function detonate(o){
+ if(o.dead)return;o.dead=true;explode(o.x,o.y,170,170);burst(o.x,o.y,"#ffb347",30,380);G.shake=Math.max(G.shake,16);
+ if(Math.hypot(G.px-o.x,G.py-o.y)<170+13){hurt(28);const a=Math.atan2(G.py-o.y,G.px-o.x);G.px+=Math.cos(a)*40;G.py+=Math.sin(a)*40}}
+/* push a circle (the player = object with px/py, or an enemy) out of obstacles. Returns the obstacle touched. */
+function obsPush(p,r){
+ const pl=p.px!==undefined;let hit=null;
+ for(const o of obsList(pl?p.px:p.x,pl?p.py:p.y,r+80)){
+  const x=pl?p.px:p.x,y=pl?p.py:p.y,dx=x-o.x,dy=y-o.y,d=Math.hypot(dx,dy)||1,m=o.r*.92+r;
+  if(d<m){if(o.kind==="bomb"){detonate(o);continue}
+   const extra=pl&&o.kind==="spike"?26:0,k=(m-d+extra)/d;if(pl){p.px+=dx*k;p.py+=dy*k}else{p.x+=dx*k;p.y+=dy*k}hit=o;
+   if(pl&&o.kind==="spike")hurt(12)}}
+ return hit}
+/* a bullet at (x,y): returns the obstacle it hit (bombs detonate) */
+function obsHit(x,y,r){for(const o of obsList(x,y,r+80))if((x-o.x)**2+(y-o.y)**2<(o.r*.92+r)**2){if(o.kind==="bomb")detonate(o);return o}return null}
+function obsBlocks(x,y,r){return !!obsHit(x,y,r)}
+function drawObstacles(t,vw,vh){
+ if(G.fight)return;const R=Math.max(vw,vh)*.65,w=WORLDS[G.world];
+ for(const o of obsList(G.px,G.py,R)){
+  if(Math.abs(o.x-G.px)>R||Math.abs(o.y-G.py)>R)continue;
+  const bomb=o.kind==="bomb",spike=o.kind==="spike",col=bomb?"#ffb347":spike?"#ff4d5e":w.a;
+  ctx.save();ctx.translate(o.x,o.y);
+  ctx.fillStyle="#00000055";ctx.beginPath();ctx.ellipse(6,o.r*.3,o.r*1.05,o.r*.8,0,0,TAU);ctx.fill();
+  if(bomb){const pu=.5+.5*Math.sin(t*6+o.rot);ctx.fillStyle="rgba(255,150,40,"+(.12+.12*pu)+")";ctx.beginPath();ctx.arc(0,0,170,0,TAU);ctx.fill();ctx.strokeStyle="rgba(255,150,40,"+(.25+.2*pu)+")";ctx.lineWidth=2;ctx.setLineDash([10,10]);ctx.beginPath();ctx.arc(0,0,170,0,TAU);ctx.stroke();ctx.setLineDash([])}
+  ctx.rotate(o.rot);
+  if(spike){ctx.fillStyle="#ff4d5e";const n=10;for(let i=0;i<n;i++){const a=i/n*TAU;ctx.beginPath();ctx.moveTo(Math.cos(a-.15)*o.r*.8,Math.sin(a-.15)*o.r*.8);ctx.lineTo(Math.cos(a)*(o.r+16),Math.sin(a)*(o.r+16));ctx.lineTo(Math.cos(a+.15)*o.r*.8,Math.sin(a+.15)*o.r*.8);ctx.fill()}}
+  ctx.shadowColor=col;ctx.shadowBlur=bomb?22:14;ctx.beginPath();
+  o.pts.forEach((q,i)=>{const a=i/o.pts.length*TAU,x=Math.cos(a)*o.r*q,y=Math.sin(a)*o.r*q;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath();
+  const gr=ctx.createRadialGradient(-o.r*.3,-o.r*.3,2,0,0,o.r*1.1);gr.addColorStop(0,bomb?"#ff8a2b":spike?"#4a1620":w.bg[1]);gr.addColorStop(1,bomb?"#5a1d00":"#0a0716");ctx.fillStyle=gr;ctx.fill();
+  ctx.lineWidth=5;ctx.strokeStyle=col;ctx.stroke();ctx.shadowBlur=0;ctx.lineWidth=1.5;ctx.strokeStyle="#ffffffaa";ctx.save();ctx.scale(.86,.86);ctx.stroke();ctx.restore();
+  ctx.rotate(-o.rot);
+  if(bomb){ctx.fillStyle="#fff";ctx.font="bold "+Math.round(o.r*.9)+"px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("!",0,2)}
+  ctx.restore()}}
+
+/* ================= POWER-UPS: collect the glowing orbs. Each lasts ~10 s (more with the Power Time upgrade). =================
+   The remaining time is never shown as a number; icons just blink shortly before they run out. */
+const POWERS={magnet:{icon:"🧲",col:"#4dd8ff",name:"MAGNET"},dbl:{icon:"⚔",col:"#ffd84d",name:"2X ATTACK"},shield:{icon:"🛡",col:"#7dff9a",name:"SHIELD"},freeze:{icon:"❄",col:"#bfe9ff",name:"FREEZE"}};
+const powerDur=()=>10+1.5*(S.perms.power||0);
+function powerUpdate(dt){
+ for(const k in G.pw)if(G.pw[k]>0)G.pw[k]=Math.max(0,G.pw[k]-dt);
+ if(G.fight){return}
+ G.pupT-=dt;
+ if(G.pupT<=0){G.pupT=rand(16,26);const ks=Object.keys(POWERS),type=ks[Math.floor(Math.random()*ks.length)];
+  for(let i=0;i<12;i++){const a=rand(0,TAU),d=rand(220,420),x=G.px+Math.cos(a)*d,y=G.py+Math.sin(a)*d;if(!obsBlocks(x,y,26)){G.pups.push({x,y,type,life:18,ph:rand(0,TAU)});break}}}
+ for(const p of G.pups){p.life-=dt;if(Math.hypot(p.x-G.px,p.y-G.py)<32){p.life=0;G.pw[p.type]=powerDur();const P=POWERS[p.type];G.banner=P.name+"!";G.bannerT=1.2;burst(p.x,p.y,P.col,24,300);sfx("level");G.flash=0;
+   if(p.type==="freeze")for(const e of G.enemies)if(!e.boss)burst(e.x,e.y,"#bfe9ff",5,90)}}
+ G.pups=G.pups.filter(p=>p.life>0)}
+function drawPowerups(t){
+ for(const p of G.pups){if(p.life<4&&Math.sin(t*14)<0)continue;const P=POWERS[p.type],b=Math.sin(t*4+p.ph)*4;
+  ctx.save();ctx.translate(p.x,p.y+b);const g=ctx.createRadialGradient(0,0,2,0,0,34);g.addColorStop(0,P.col+"ff");g.addColorStop(.5,P.col+"66");g.addColorStop(1,"transparent");ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,34,0,TAU);ctx.fill();
+  ctx.shadowColor=P.col;ctx.shadowBlur=18;ctx.fillStyle="#0b0b1a";ctx.strokeStyle=P.col;ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,0,17,0,TAU);ctx.fill();ctx.stroke();ctx.shadowBlur=0;
+  ctx.font="18px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#fff";ctx.fillText(P.icon,0,1);ctx.restore()}
+ if(G.pw.shield>0){const a=G.pw.shield<2.5&&Math.sin(t*16)<0?.25:.8;ctx.save();ctx.translate(G.px,G.py);ctx.globalAlpha=a;ctx.strokeStyle=POWERS.shield.col;ctx.shadowColor=POWERS.shield.col;ctx.shadowBlur=18;ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,0,30+Math.sin(t*8)*2,0,TAU);ctx.stroke();ctx.fillStyle=POWERS.shield.col+"22";ctx.fill();ctx.restore()}
+ if(G.pw.magnet>0){ctx.save();ctx.translate(G.px,G.py);ctx.globalAlpha=.35;ctx.strokeStyle=POWERS.magnet.col;ctx.lineWidth=2;for(let i=0;i<3;i++){const r=((t*1.4+i/3)%1)*160;ctx.globalAlpha=.4*(1-r/160);ctx.beginPath();ctx.arc(0,0,r,0,TAU);ctx.stroke()}ctx.restore()}
+ if(G.pw.dbl>0){ctx.save();ctx.translate(G.px,G.py);ctx.globalAlpha=(G.pw.dbl<2.5&&Math.sin(t*16)<0)?.2:.5;ctx.strokeStyle=POWERS.dbl.col;ctx.shadowColor=POWERS.dbl.col;ctx.shadowBlur=16;ctx.lineWidth=2.5;ctx.setLineDash([6,6]);ctx.beginPath();ctx.arc(0,0,24,t*3,t*3+TAU);ctx.stroke();ctx.restore()}}
+function drawPowerHud(t){
+ const act=Object.keys(POWERS).filter(k=>G.pw[k]>0);if(!act.length)return;
+ const x0=W/2-act.length*22;ctx.save();ctx.font="20px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+ act.forEach((k,i)=>{const P=POWERS[k],low=G.pw[k]<2.5,x=x0+22+i*44,y=36;if(low&&Math.sin(t*14)<0)return;
+  ctx.fillStyle="#0b0b1acc";ctx.strokeStyle=P.col;ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(x,y,17,0,TAU);ctx.fill();ctx.stroke();ctx.fillStyle="#fff";ctx.fillText(P.icon,x,y+1)});ctx.restore()}
 </script>
 <script>
 "use strict";
